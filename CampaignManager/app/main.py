@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from app import __version__
+from app.api import health
 from app.config import Settings, get_settings
 
 API_PREFIX = "/api/v1"
@@ -31,6 +32,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    health.init_readiness_checks(app)
+
+    app.include_router(health.router)
 
     api_router = APIRouter(prefix=API_PREFIX)
     app.include_router(api_router)
