@@ -1,0 +1,27 @@
+# Python virtual environment and cache files
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets (never upload these)
+.env
+.env.*
+!.env.example
+dev_keys/
+*.pem
+*.key
+
+# Local database files
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
