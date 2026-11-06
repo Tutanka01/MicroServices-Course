@@ -1,0 +1,67 @@
+"""Service configuration loaded from environment variables."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Campaign Manager settings.
+
+    Values are read from environment variables or from a local .env file.
+    Defaults follow the Software Architecture Document (Tables 11-13, BR2, BR6).
+    Secrets have no default value and must never be committed.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Service
+    service_name: str = "campaign-manager"
+    environment: str = "development"
+    log_level: str = "INFO"
+
+    # Storage (ADR-03: one SQLite file per service, WAL mode)
+    database_url: str = "sqlite+aiosqlite:///./data/campaign.db"
+
+    # Messaging (credentials are provided through the URL in .env)
+    rabbitmq_url: str = "amqp://localhost:5672/"
+
+    # Internal services (Docker Compose DNS names, port 8080)
+    auth_base_url: str = "http://auth-company:8080"
+    files_base_url: str = "http://file-service:8080"
+    guidelines_base_url: str = "http://best-practices:8080"
+
+    # JWT validation (ADR-05)
+    jwt_algorithm: str = "RS256"
+    jwt_public_key: str | None = None
+    jwt_public_key_path: Path | None = None
+
+    # Timeouts (Table 13)
+    http_connect_timeout_s: float = 2.0
+    http_read_timeout_s: float = 5.0
+    upload_read_timeout_s: float = 20.0
+    sqlite_busy_timeout_ms: int = 5000
+
+    # Business limits (BR2, BR6, section 3.3)
+    max_brief_size_bytes: int = 20 * 1024 * 1024
+    max_uploads_per_hour: int = 60
+    max_running_jobs_per_company: int = 5
+    max_queued_jobs_per_company: int = 100
+    idempotency_key_ttl_hours: int = 24
+
+    # Watchdog (Table 12). Divide the task timeouts by 60 in the demo environment.
+    watchdog_interval_s: int = 60
+    text_task_timeout_s: int = 300
+    image_task_timeout_s: int = 600
+    video_task_timeout_s: int = 3000
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the settings, loaded once per process."""
+    return Settings()
