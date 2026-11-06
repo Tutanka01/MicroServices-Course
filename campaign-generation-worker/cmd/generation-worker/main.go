@@ -6,16 +6,20 @@
 //
 // Usage:
 //
-//	generation-worker run       start the worker (not implemented yet)
+//	generation-worker run       load the configuration and start the worker
+//	                            (the processing loop is not implemented yet)
 //	generation-worker version   print version information
 package main
 
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/buildinfo"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
 )
 
 const (
@@ -44,13 +48,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 		printUsage(stdout)
 		return exitOK
 	case "run":
-		_, _ = fmt.Fprintln(stderr, "run: not implemented yet")
-		return exitError
+		return runWorker(stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
 		printUsage(stderr)
 		return exitUsage
 	}
+}
+
+// runWorker loads the configuration and starts the worker. Logs go to stdout as
+// JSON; configuration errors go to stderr as plain text, before any logger exists.
+func runWorker(stdout, stderr io.Writer) int {
+	cfg, err := config.Load()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return exitError
+	}
+
+	info := buildinfo.Get()
+	logger := logging.New(stdout, logging.Options{
+		Level:   cfg.LogLevel,
+		Service: info.Service,
+		Replica: replicaName(),
+		Version: info.Version,
+	})
+	slog.SetDefault(logger)
+
+	logger.Info("worker starting", slog.String("commit", info.Commit), slog.Any("config", cfg))
+	logger.Error("processing loop not implemented yet")
+	return exitError
+}
+
+// replicaName identifies this replica in logs: the container hostname.
+func replicaName() string {
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		return "unknown"
+	}
+	return name
 }
 
 func printUsage(w io.Writer) {

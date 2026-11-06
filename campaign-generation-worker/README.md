@@ -11,7 +11,7 @@ The generation worker has two jobs, and no public API:
    - reports the outcome on `campaign.results`.
 2. **Packaging (FR11)**: it consumes `campaign.package`. It assembles the campaign ZIP and its `manifest.json`, then stores them and reports the outcome.
 
-> Status: early scaffolding. The `run` command is not implemented yet.
+> Status: early scaffolding. `run` loads and validates the configuration, logs it, then exits: the processing loop is not implemented yet.
 
 ## Requirements
 
@@ -28,6 +28,43 @@ make build                      # builds bin/generation-worker
 ./bin/generation-worker version
 ./bin/generation-worker help
 ```
+
+## Configuration
+
+The worker reads environment variables only. Every variable starts with `GW_`, except `OPENAI_API_KEY`. `.env.example` lists all of them with their defaults. An invalid configuration stops the worker at startup, and the error lists every problem it found.
+
+| Variable | Default | Description |
+|---|---|---|
+| `GW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `GW_TIME_SCALE` | `1` | Divides the provider-related durations (`60` in the demo) |
+| `GW_CONCURRENCY` | `1` | Prefetch per consumer (1–64) |
+| `GW_HTTP_ADDR` | `:8080` | Health and metrics server |
+| `GW_SHUTDOWN_GRACE` | `30s` | Time allowed for in-flight tasks at shutdown |
+| `GW_DB_PATH` | `/data/generation.db` | SQLite task log, shared by the replicas |
+| `GW_AMQP_HOST` / `GW_AMQP_PORT` | `rabbitmq` / `5672` | RabbitMQ address |
+| `GW_AMQP_USER` / `GW_AMQP_PASSWORD` | required | RabbitMQ credentials |
+| `GW_AMQP_VHOST` | `/` | RabbitMQ virtual host |
+| `GW_AMQP_HEARTBEAT` | `30s` | AMQP heartbeat |
+| `GW_BEST_PRACTICES_URL` | required | Base URL of best-practices |
+| `GW_AUTH_COMPANY_URL` | required | Base URL of auth-company |
+| `GW_FILE_SERVICE_URL` | required | Base URL of file-service |
+| `GW_HTTP_CONNECT_TIMEOUT` | `2s` | Internal HTTP calls: connection |
+| `GW_HTTP_RESPONSE_HEADER_TIMEOUT` | `5s` | Internal HTTP calls: wait for the response headers |
+| `GW_HTTP_TRANSFER_TIMEOUT` | `20s` | Upload or download of one file |
+| `GW_LLM_PROVIDER` | `simulated` | `simulated` or `openai` |
+| `GW_LLM_TIMEOUT` | `180s` | One LLM call (scaled) |
+| `GW_LLM_TIMEOUT_MIN` | `6s` | Floor of the scaled LLM timeout (≥ 2 × the simulator's 3 s max latency) |
+| `GW_BREAKER_OPEN_DURATION` | `30s` | How long the circuit breaker stays open (scaled) |
+| `GW_SIM_CONTROL_FILE` | `/data/sim-control.json` | Runtime control of the simulator |
+| `OPENAI_API_KEY` | required with `openai` | OpenAI API key |
+| `GW_OPENAI_MODEL` | required with `openai` | OpenAI model name |
+| `GW_TEXT_TASK_DEADLINE` | `10m` | One text attempt, end to end (scaled) |
+| `GW_TEXT_TASK_DEADLINE_MIN` | `30s` | Floor of the scaled text deadline |
+| `GW_PACKAGE_TASK_DEADLINE` | `120s` | One packaging attempt (not scaled) |
+
+The scaled values are logged at startup under `config.effective`. At startup, the worker also checks that the text deadline is longer than 2 LLM calls (generation and repair) plus 3 internal HTTP calls.
+
+Logs are JSON on stdout. Every line has `timestamp` (UTC), `level`, `message`, `service`, `replica` and `version`. Secrets are never logged: the AMQP URL is masked, and the OpenAI key only shows up as `openaiKeySet`.
 
 ## Development
 
@@ -48,6 +85,8 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
 docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
+internal/config/         environment configuration, validation, time model
+internal/observability/  structured logging (later: metrics, health)
 ```
 
 ## Conventions
