@@ -46,6 +46,7 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 
 ```
 cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
+docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
 ```
 
