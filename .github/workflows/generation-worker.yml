@@ -1,0 +1,83 @@
+name: generation-worker
+
+on:
+  push:
+    paths:
+      - "campaign-generation-worker/**"
+      - ".github/workflows/generation-worker.yml"
+  pull_request:
+    paths:
+      - "campaign-generation-worker/**"
+      - ".github/workflows/generation-worker.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: campaign-generation-worker
+
+jobs:
+  check:
+    name: build, lint, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: campaign-generation-worker/go.mod
+          cache-dependency-path: campaign-generation-worker/go.sum
+
+      - name: Check formatting
+        run: make fmt-check
+
+      - name: Vet
+        run: make vet
+
+      - name: Build
+        run: make build
+
+      - name: Test (race detector)
+        run: make test
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: campaign-generation-worker
+
+      - name: Vulnerability check
+        run: make vuln
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Refuse tracked .env files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "A .env file is tracked by git: remove it and rotate its secrets."
+            exit 1
+          fi
+
+      - name: Install gitleaks
+        working-directory: .
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+
+      - name: Scan the worker history
+        working-directory: .
+        run: >-
+          gitleaks git
+          --config campaign-generation-worker/.gitleaks.toml
+          --redact --no-banner
+          --log-opts="-- campaign-generation-worker"
+          .

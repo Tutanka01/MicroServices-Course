@@ -1,0 +1,5 @@
+# Create requirements.txt with necessary libraries
+aio-pika        #for async RabbitMQ
+httpx           #for calling LLM and File Service
+structlog       #for logging
+pybreaker       #for the circuit breaker
