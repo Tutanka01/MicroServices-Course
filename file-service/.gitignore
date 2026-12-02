@@ -1,0 +1,21 @@
+# Local working notes (not shared)
+implementation.md
+
+# Go build and test artifacts
+bin/
+*.test
+*.out
+coverage.*
+
+# Local data and secrets
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+
+# Local env files (keep the example)
+.env.*
+!.env.example
