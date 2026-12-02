@@ -44,3 +44,21 @@ def init_db(database_path: str) -> None:
         connection.executescript(SCHEMA)
     finally:
         connection.close()
+
+
+
+def get_guideline(database_path: str, channel: str, version: str | None = None) -> sqlite3.Row | None:
+    """Return the active version of a channel, or a pinned version if one is given."""
+    connection = connect(database_path)
+    try:
+        if version is None:
+            return connection.execute(
+                "SELECT * FROM guideline_versions WHERE channel = ? AND is_active = 1",
+                (channel,),
+            ).fetchone()
+        return connection.execute(
+            "SELECT * FROM guideline_versions WHERE channel = ? AND version = ?",
+            (channel, version),
+        ).fetchone()
+    finally:
+        connection.close()
