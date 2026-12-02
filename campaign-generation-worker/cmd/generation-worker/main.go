@@ -6,17 +6,22 @@
 //
 // Usage:
 //
-//	generation-worker run       load the configuration and start the worker
-//	                            (the processing loop is not implemented yet)
+//	generation-worker run       load the configuration and run the worker until
+//	                            SIGINT or SIGTERM (walking skeleton: text and
+//	                            packaging tasks fail as not implemented yet)
 //	generation-worker version   print version information
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/app"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/buildinfo"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
@@ -56,8 +61,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// runWorker loads the configuration and starts the worker. Logs go to stdout as
-// JSON; configuration errors go to stderr as plain text, before any logger exists.
+// runWorker loads the configuration and runs the worker until SIGINT or
+// SIGTERM. Logs go to stdout as JSON; configuration errors go to stderr as
+// plain text, before any logger exists.
 func runWorker(stdout, stderr io.Writer) int {
 	cfg, err := config.Load()
 	if err != nil {
@@ -66,17 +72,23 @@ func runWorker(stdout, stderr io.Writer) int {
 	}
 
 	info := buildinfo.Get()
+	replica := replicaName()
 	logger := logging.New(stdout, logging.Options{
 		Level:   cfg.LogLevel,
 		Service: info.Service,
-		Replica: replicaName(),
+		Replica: replica,
 		Version: info.Version,
 	})
 	slog.SetDefault(logger)
-
 	logger.Info("worker starting", slog.String("commit", info.Commit), slog.Any("config", cfg))
-	logger.Error("processing loop not implemented yet")
-	return exitError
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := app.Run(ctx, cfg, logger, app.Options{Replica: replica}); err != nil {
+		logger.Error("worker failed", logging.Err(err))
+		return exitError
+	}
+	return exitOK
 }
 
 // replicaName identifies this replica in logs: the container hostname.

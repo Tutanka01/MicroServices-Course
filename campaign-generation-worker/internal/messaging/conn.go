@@ -21,6 +21,11 @@ const (
 	QueuePackage    = "campaign.package"
 	QueueResults    = "campaign.results"
 	ExchangeRetry   = "campaign.retry"
+	// Results go to the queue campaign.results through the default exchange.
+	// The shared topology does not allow it yet (write on amq.default is
+	// refused); this changes once the broker owner adds the agreed route.
+	ResultsExchange   = ""
+	ResultsRoutingKey = QueueResults
 	// HeaderRetryDelay selects the retry queue on ExchangeRetry. It must not
 	// start with "x-": RabbitMQ ignores those headers for matching.
 	HeaderRetryDelay = "retry-delay"

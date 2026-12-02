@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -64,15 +65,19 @@ func TestRunWorkerLogsStartup(t *testing.T) {
 	t.Setenv("GW_BEST_PRACTICES_URL", "http://best-practices:8080")
 	t.Setenv("GW_AUTH_COMPANY_URL", "http://auth-company:8080")
 	t.Setenv("GW_FILE_SERVICE_URL", "http://file-service:8080")
+	t.Setenv("GW_DB_PATH", filepath.Join(t.TempDir(), "generation.db"))
+	// Nothing listens there: the worker logs its startup, then fails to connect.
+	t.Setenv("GW_AMQP_HOST", "127.0.0.1")
+	t.Setenv("GW_AMQP_PORT", "1")
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"run"}, &stdout, &stderr)
 
 	if code != exitError {
-		t.Errorf("exit code = %d, want %d (processing loop not implemented)", code, exitError)
+		t.Errorf("exit code = %d, want %d (no broker)", code, exitError)
 	}
 	out := stdout.String()
-	for _, want := range []string{`"message":"worker starting"`, `"service":"generation-worker"`, `"amqpURL":`} {
+	for _, want := range []string{`"message":"worker starting"`, `"service":"generation-worker"`, `"amqpURL":`, `"message":"worker failed"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout = %q, want it to contain %q", out, want)
 		}

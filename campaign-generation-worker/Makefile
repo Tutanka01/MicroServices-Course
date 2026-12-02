@@ -26,7 +26,7 @@ test: ## Run unit tests with the race detector
 
 test-integration: ## Run integration tests against the dev broker (needs GW_TEST_AMQP_URL, see make dev-up)
 	@test -n "$$GW_TEST_AMQP_URL" || { echo "GW_TEST_AMQP_URL is not set"; exit 1; }
-	go test -race -count=1 -tags integration ./...
+	go test -race -count=1 -p 1 -tags integration ./...
 
 dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
 	docker compose -f docker-compose.dev.yml up -d --wait

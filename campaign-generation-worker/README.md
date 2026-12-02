@@ -11,7 +11,9 @@ The generation worker has two jobs, and no public API:
    - reports the outcome on `campaign.results`.
 2. **Packaging (FR11)**: it consumes `campaign.package`. It assembles the campaign ZIP and its `manifest.json`, then stores them and reports the outcome.
 
-> Status: early scaffolding. `run` loads and validates the configuration, logs it, then exits: the processing loop is not implemented yet.
+> Status: walking skeleton. `run` connects to RabbitMQ, checks the topology and consumes both task queues through the
+> processing protocol (task log, confirmed results, retries, dead-lettering). Text generation and packaging are not wired
+> yet: valid tasks fail with `INTERNAL_ERROR` (not retried), invalid ones with `INVALID_MESSAGE`.
 
 ## Requirements
 
@@ -27,6 +29,19 @@ On macOS: `brew install go golangci-lint gitleaks`.
 make build                      # builds bin/generation-worker
 ./bin/generation-worker version
 ./bin/generation-worker help
+```
+
+Local run against the dev broker (`deploy/rabbitmq/README.md` explains how to get the definitions):
+
+```sh
+make dev-up                                     # RabbitMQ with the shared definitions (demo delays)
+GW_AMQP_HOST=localhost GW_AMQP_USER=generation-worker GW_AMQP_PASSWORD=<dev password> \
+GW_DB_PATH=./data/generation.db GW_TIME_SCALE=60 \
+GW_BEST_PRACTICES_URL=http://localhost:8081 GW_AUTH_COMPANY_URL=http://localhost:8082 GW_FILE_SERVICE_URL=http://localhost:8083 \
+  ./bin/generation-worker run
+GW_PUBLISH_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ \
+  go run ./cmd/publish-task -file contracts/examples/campaign.generation.requested.json -via-retry
+GW_TEST_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ make test-integration
 ```
 
 ## Configuration
@@ -84,12 +99,15 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 
 ```
 cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
+cmd/publish-task/        dev tool: publish a task message (GW_PUBLISH_AMQP_URL)
 contracts/               JSON Schemas and examples of the RabbitMQ messages (shared with the other teams)
 docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
+internal/app/            wiring and lifecycle: task log, RabbitMQ, consumers, pruner
 internal/config/         environment configuration, validation, time model
 internal/domain/         task and result messages, validation, asset catalogue, error codes, generation inputs
 internal/llm/            provider interface, simulator, prompt, output checks and repair, Markdown rendering
+internal/messaging/      RabbitMQ connection, confirmed publisher, consumer, topology check
 internal/store/          SQLite task log shared by the replicas (idempotency, retention)
 internal/task/           processing protocol: record → publish (confirmed) → ack, replays, retries, poison messages
 internal/observability/  structured logging (later: metrics, health)
