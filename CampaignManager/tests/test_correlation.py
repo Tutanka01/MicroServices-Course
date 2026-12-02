@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -32,6 +33,25 @@ def test_replaces_invalid_correlation_id() -> None:
         response = _client().get("/openapi.json", headers={HEADER: bad})
 
         uuid.UUID(response.headers[HEADER])
+
+
+def test_rejects_trailing_newline() -> None:
+    # Sent as raw ASGI because HTTP clients refuse to put a newline in a header.
+    sent = []
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def collect(message: dict) -> None:
+        sent.append(message)
+
+    async def run() -> None:
+        scope = {"type": "http", "headers": [(b"x-correlation-id", b"abc\n")]}
+        await CorrelationIdMiddleware(app)(scope, None, collect)
+
+    asyncio.run(run())
+
+    uuid.UUID(dict(sent[0]["headers"])[b"x-correlation-id"].decode())
 
 
 def test_log_line_is_json_with_correlation_id(capsys) -> None:

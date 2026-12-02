@@ -9,6 +9,7 @@ from app import __version__
 from app.api import health
 from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
+from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 
 API_PREFIX = "/api/v1"
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.add_middleware(CorrelationIdMiddleware)
+    register_error_handlers(app)
     health.init_readiness_checks(app)
 
     app.include_router(health.router)

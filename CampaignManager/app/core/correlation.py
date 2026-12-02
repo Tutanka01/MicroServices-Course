@@ -7,7 +7,7 @@ import structlog
 
 HEADER = "X-Correlation-ID"
 _HEADER_BYTES = HEADER.lower().encode()
-_VALID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # rejects log injection and oversized values
+_VALID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # fullmatch rejects log injection and oversized values
 
 
 class CorrelationIdMiddleware:
@@ -20,7 +20,7 @@ class CorrelationIdMiddleware:
             return
 
         incoming = dict(scope["headers"]).get(_HEADER_BYTES, b"").decode("latin-1")
-        correlation_id = incoming if _VALID.match(incoming) else str(uuid.uuid4())
+        correlation_id = incoming if _VALID.fullmatch(incoming) else str(uuid.uuid4())
         # Also kept in scope state so error handlers outside this middleware can read it.
         scope.setdefault("state", {})["correlation_id"] = correlation_id
 
