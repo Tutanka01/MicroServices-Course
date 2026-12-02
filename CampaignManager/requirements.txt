@@ -4,3 +4,4 @@ pydantic-settings>=2.4
 structlog>=24.1
 sqlalchemy[asyncio]>=2.0
 aiosqlite>=0.20
+PyJWT[crypto]>=2.9

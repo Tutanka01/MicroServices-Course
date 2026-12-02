@@ -20,6 +20,14 @@ class NotFoundError(AppError):
     status_code, code = 404, "RESOURCE_NOT_FOUND"
 
 
+class UnauthorizedError(AppError):
+    status_code, code = 401, "INVALID_TOKEN"
+
+
+class ForbiddenError(AppError):
+    status_code, code = 403, "INSUFFICIENT_ROLE"
+
+
 class ConflictError(AppError):
     status_code, code = 409, "CONFLICT"
 
