@@ -1,0 +1,21 @@
+{
+  "messageId": "msg_58e41dacdc1440e50c14f174",
+  "messageType": "campaign.task.failed",
+  "schemaVersion": "1.0",
+  "jobId": "job_789",
+  "taskId": "task_789_linkedin_post",
+  "campaignId": "cmp_123",
+  "companyId": "company_001",
+  "taskType": "TEXT_GENERATION",
+  "run": 1,
+  "attempt": 4,
+  "correlationId": "c0a8-41f2-job_789",
+  "occurredAt": "2026-11-06T10:15:30.123Z",
+  "assets": [],
+  "error": {
+    "code": "AI_PROVIDER_TIMEOUT",
+    "message": "The generation provider did not respond in time.",
+    "retryable": true,
+    "retriesExhausted": true
+  }
+}

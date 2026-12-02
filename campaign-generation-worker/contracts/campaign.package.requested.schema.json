@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Packaging task (queue campaign.package)",
+  "description": "Assemble the campaign ZIP and its manifest. Published by the campaign manager, consumed by the generation worker.",
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Unique ID of this message."
+    },
+    "messageType": {
+      "const": "campaign.package.requested"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "1.0 (new, not in the SAD). Any 1.x is accepted."
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "campaignId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskType": {
+      "enum": [
+        "PACKAGING"
+      ]
+    },
+    "run": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Run of the task, from 1. A user relaunch keeps the taskId, adds 1 to run and resets attempt to 1. Results echo it unchanged."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Attempt within the run, from 1 to 4 (BR7). The campaign manager sends 1; the worker increments it on each retry."
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "campaignName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "brandProfileVersion": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "taskId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "taskType": {
+                "enum": [
+                  "TEXT_GENERATION",
+                  "MEDIA_GENERATION"
+                ]
+              },
+              "channel": {
+                "enum": [
+                  "LINKEDIN",
+                  "INSTAGRAM",
+                  "TIKTOK",
+                  "WEB"
+                ]
+              },
+              "assetKind": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z_]{0,31}$",
+                "description": "A text kind of the catalogue, or a media kind of the media worker (IMAGE, VIDEO…)."
+              },
+              "status": {
+                "enum": [
+                  "SUCCEEDED",
+                  "FAILED"
+                ]
+              },
+              "guidelineVersion": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,64}$"
+              },
+              "fileId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "contentType": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              }
+            },
+            "required": [
+              "taskId",
+              "taskType",
+              "channel",
+              "assetKind",
+              "status",
+              "guidelineVersion"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "const": "SUCCEEDED"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "fileId",
+                    "contentType",
+                    "sizeBytes"
+                  ]
+                }
+              }
+            ],
+            "additionalProperties": true
+          },
+          "description": "Every asset of the job, delivered or not. taskIds must be unique."
+        }
+      },
+      "required": [
+        "campaignName",
+        "brandProfileVersion",
+        "assets"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "taskType",
+    "run",
+    "attempt",
+    "correlationId",
+    "input"
+  ],
+  "additionalProperties": true
+}

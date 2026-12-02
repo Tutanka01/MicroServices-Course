@@ -11,7 +11,10 @@ The generation worker has two jobs, and no public API:
    - reports the outcome on `campaign.results`.
 2. **Packaging (FR11)**: it consumes `campaign.package`. It assembles the campaign ZIP and its `manifest.json`, then stores them and reports the outcome.
 
-> Status: early scaffolding. The `run` command is not implemented yet.
+> Status: walking skeleton. `run` connects to RabbitMQ, checks the topology and consumes both task queues through the
+> processing protocol (task log, confirmed results, retries, dead-lettering), and serves health probes and Prometheus
+> metrics. Text generation and packaging are not wired yet: valid tasks fail with `INTERNAL_ERROR` (not retried),
+> invalid ones with `INVALID_MESSAGE`.
 
 ## Requirements
 
@@ -27,7 +30,125 @@ On macOS: `brew install go golangci-lint gitleaks`.
 make build                      # builds bin/generation-worker
 ./bin/generation-worker version
 ./bin/generation-worker help
+./bin/generation-worker healthcheck   # GET /health/live on GW_HTTP_ADDR; exit 0 on 200, else 1
 ```
+
+Local run against the dev broker (`deploy/rabbitmq/README.md` explains how to get the definitions):
+
+```sh
+make dev-up                                     # RabbitMQ with the shared definitions (demo delays)
+GW_AMQP_HOST=localhost GW_AMQP_USER=generation-worker GW_AMQP_PASSWORD=<dev password> \
+GW_DB_PATH=./data/generation.db GW_TIME_SCALE=60 \
+GW_BEST_PRACTICES_URL=http://localhost:8081 GW_AUTH_COMPANY_URL=http://localhost:8082 GW_FILE_SERVICE_URL=http://localhost:8083 \
+  ./bin/generation-worker run
+GW_PUBLISH_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ \
+  go run ./cmd/publish-task -file contracts/examples/campaign.generation.requested.json -via-retry
+GW_TEST_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ make test-integration
+```
+
+## Configuration
+
+The worker reads environment variables only. Every variable starts with `GW_`, except `OPENAI_API_KEY`. `.env.example` lists all of them with their defaults. An invalid configuration stops the worker at startup, and the error lists every problem it found.
+
+| Variable | Default | Description |
+|---|---|---|
+| `GW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `GW_TIME_SCALE` | `1` | Divides the provider-related durations (`60` in the demo) |
+| `GW_CONCURRENCY` | `1` | Prefetch per consumer (1–64) |
+| `GW_HTTP_ADDR` | `:8080` | Health and metrics server (`/health/live`, `/health/ready`, `/metrics`); also read by `healthcheck` |
+| `GW_SHUTDOWN_GRACE` | `30s` | Time allowed for in-flight tasks at shutdown |
+| `GW_DB_PATH` | `/data/generation.db` | SQLite task log, shared by the replicas |
+| `GW_AMQP_HOST` / `GW_AMQP_PORT` | `rabbitmq` / `5672` | RabbitMQ address |
+| `GW_AMQP_USER` / `GW_AMQP_PASSWORD` | required | RabbitMQ credentials |
+| `GW_AMQP_VHOST` | `/` | RabbitMQ virtual host |
+| `GW_AMQP_HEARTBEAT` | `30s` | AMQP heartbeat |
+| `GW_AMQP_CONFIRM_TIMEOUT` | `5s` | Wait for the broker to confirm a published message |
+| `GW_BEST_PRACTICES_URL` | required | Base URL of best-practices |
+| `GW_AUTH_COMPANY_URL` | required | Base URL of auth-company |
+| `GW_FILE_SERVICE_URL` | required | Base URL of file-service |
+| `GW_HTTP_CONNECT_TIMEOUT` | `2s` | Internal HTTP calls: connection |
+| `GW_HTTP_RESPONSE_HEADER_TIMEOUT` | `5s` | Internal HTTP calls: wait for the response headers |
+| `GW_HTTP_TRANSFER_TIMEOUT` | `20s` | Upload or download of one file |
+| `GW_LLM_PROVIDER` | `simulated` | `simulated` or `openai` |
+| `GW_LLM_TIMEOUT` | `180s` | One LLM call (scaled) |
+| `GW_LLM_TIMEOUT_MIN` | `6s` | Floor of the scaled LLM timeout (≥ 2 × the simulator's 3 s max latency) |
+| `GW_BREAKER_OPEN_DURATION` | `30s` | How long the circuit breaker stays open (scaled) |
+| `GW_SIM_CONTROL_FILE` | `/data/sim-control.json` | Runtime control of the simulator |
+| `OPENAI_API_KEY` | required with `openai` | OpenAI API key |
+| `GW_OPENAI_MODEL` | required with `openai` | OpenAI model name |
+| `GW_TEXT_TASK_DEADLINE` | `10m` | One text attempt, end to end (scaled) |
+| `GW_TEXT_TASK_DEADLINE_MIN` | `30s` | Floor of the scaled text deadline |
+| `GW_PACKAGE_TASK_DEADLINE` | `120s` | One packaging attempt (not scaled) |
+
+The scaled values are logged at startup under `config.effective`. At startup, the worker also checks that the text deadline is longer than 2 LLM calls (generation and repair) plus 3 internal HTTP calls.
+
+Logs are JSON on stdout. Every line has `timestamp` (UTC), `level`, `message`, `service`, `replica` and `version`. Secrets are never logged: the AMQP URL is masked, and the OpenAI key only shows up as `openaiKeySet`.
+
+## Health and metrics
+
+The worker serves on `GW_HTTP_ADDR` (default `:8080`). This port is internal: never publish it and never route it
+through Traefik.
+
+| Path | Answer |
+|---|---|
+| `GET /health/live` | `200 {"status":"ok"}` while the process serves HTTP. The Docker `HEALTHCHECK` uses it, so a RabbitMQ outage does not restart the container. |
+| `GET /health/ready` | `200` when the SQLite task log is writable, the RabbitMQ connection is open and the topology was found; otherwise `503 {"status":"unavailable","failed":["amqp","topology"]}`. The body names the failing checks and gives no other detail. |
+| `GET /metrics` | Prometheus metrics (own registry, `gw_` prefix) |
+
+The server starts before the worker connects to RabbitMQ and stops after the consumers have drained. When the
+broker cannot be reached, the worker retries the connection with a backoff from 1 s to 30 s. During that time,
+`/health/ready` answers 503 and `gw_amqp_connected` is 0. If the broker drops an open connection, the worker exits
+with code 1 and `restart: unless-stopped` starts it again (the reconnect supervisor comes in step 3.4).
+
+| Metric | Type | Labels |
+|---|---|---|
+| `gw_build_info` | gauge (always 1) | `version`, `go_version` |
+| `gw_amqp_connected` | gauge (1 when the connection is open) | none |
+| `gw_tasks_total` | counter: settled deliveries | `task_type`, `status` (protocol outcome: `succeeded`, `failed`, `retried`, `deferred`, `replayed`, `stale`, `requeued`, `dead_lettered`), `error_code` (empty when there is no error) |
+| `gw_task_duration_seconds` | histogram: handler duration of one attempt (buckets 0.25 s to 300 s) | `task_type` |
+| `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |
+
+`task_type` is `TEXT_GENERATION`, `PACKAGING` or `unknown` (an undecodable message). No label ever holds a company or
+task ID. Each metric is added in the step that creates the behaviour it measures.
+
+## Container
+
+```sh
+make docker-build                  # image generation-worker:dev (IMAGE=... to rename)
+```
+
+The `Dockerfile` uses two stages. The first builds a static binary (`CGO_ENABLED=0 -trimpath -s -w`; version and
+commit are injected with `-ldflags -X`). The second copies it into `gcr.io/distroless/static:nonroot`, so the image
+has no shell and no curl.
+
+- The image runs as user `65532`.
+- `/data` is owned by `65532` and holds the SQLite task log. Mount a named volume there, shared by all replicas.
+- `HEALTHCHECK` runs `generation-worker healthcheck` every 5 s (timeout 2 s, 3 retries, start period 5 s).
+- Nothing secret is baked into the image. `.dockerignore` only sends `go.mod`, `go.sum`, `cmd/` and `internal/`, without the tests.
+
+**Compose service for the team:** `deploy/compose.generation-worker.yml`. It covers:
+
+- the environment from `campaign-generation-worker/.env.generation-worker` (git-ignored there; do not put it at the repository root);
+- the `/data` volume, with `read_only`, a `/tmp` tmpfs, `cap_drop: ALL` and `no-new-privileges`;
+- `stop_grace_period: 35s`: a task still running after it is killed with the container and redelivered (the bounded grace of `GW_SHUTDOWN_GRACE` comes with step 3.5);
+- `expose: 8080` and no `ports:`;
+- the networks `backend` and `data`.
+
+Prometheus must scrape **each replica**, for example with `dns_sd_configs` on the service name (example in the file).
+The compose build reads `GW_VERSION` and `GW_COMMIT` (version labels); `GW_IMAGE` names the image.
+
+**Three replicas next to the dev broker** (profile `worker`, so `make dev-up` still starts RabbitMQ only):
+
+```sh
+export GW_AMQP_PASSWORD=<dev password of generation-worker>   # or put it in .env (git-ignored)
+make dev-workers                   # builds the image, starts RabbitMQ + 3 replicas, waits until they are healthy
+docker compose -f docker-compose.dev.yml ps
+docker compose -f docker-compose.dev.yml logs -f generation-worker
+make dev-down
+```
+
+To read a probe without publishing a port, run a throwaway container in the replica's network namespace:
+`docker run --rm --network container:<replica> alpine wget -qO- http://127.0.0.1:8080/metrics`.
 
 ## Development
 
@@ -35,6 +156,8 @@ make build                      # builds bin/generation-worker
 |---|---|
 | `make check` | All checks required before a commit: `fmt-check`, `vet`, `lint`, `test`, `secrets` |
 | `make test` | Unit tests with the race detector |
+| `make docker-build` | Build the container image |
+| `make dev-up` / `make dev-workers` / `make dev-down` | Dev broker alone / broker + 3 worker containers / stop everything |
 | `make lint` | golangci-lint (config in `.golangci.yml`) |
 | `make secrets` | gitleaks scan of this folder (config in `.gitleaks.toml`) |
 | `make vuln` | govulncheck on dependencies |
@@ -45,8 +168,20 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 ## Project layout
 
 ```
-cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
+cmd/generation-worker/   entrypoint (sub-commands: run, healthcheck, version, help)
+cmd/publish-task/        dev tool: publish a task message (GW_PUBLISH_AMQP_URL)
+contracts/               JSON Schemas and examples of the RabbitMQ messages (shared with the other teams)
+docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
+internal/app/            wiring and lifecycle: task log, health and metrics server, RabbitMQ, consumers, pruner
+internal/config/         environment configuration, validation, time model
+internal/domain/         task and result messages, validation, asset catalogue, error codes, generation inputs
+internal/llm/            provider interface, simulator, prompt, output checks and repair, Markdown rendering
+internal/messaging/      RabbitMQ connection, confirmed publisher, consumer, topology check
+internal/store/          SQLite task log shared by the replicas (idempotency, retention)
+internal/task/           processing protocol: record → publish (confirmed) → ack, replays, retries, poison messages
+internal/observability/  structured logging, Prometheus metrics, health probes (checks injected by app)
+deploy/                  compose service for the team; dev RabbitMQ definitions (local copies)
 ```
 
 ## Conventions

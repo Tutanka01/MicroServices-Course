@@ -1,0 +1,54 @@
+# Generation worker service, to merge into the team's compose file
+# (copy the service, or `docker compose -f compose.yml -f campaign-generation-worker/deploy/compose.generation-worker.yml`).
+# Relative paths are resolved from the directory of the first compose file (repository root).
+#
+# Scale with `docker compose up -d --scale generation-worker=3`: replicas are
+# interchangeable and share the task log on the volume.
+#
+# What the main compose file must provide:
+#   - a RabbitMQ service named `rabbitmq` (or set GW_AMQP_HOST) with the shared definitions
+#     and a healthcheck (used by depends_on below);
+#   - the networks `backend` (RabbitMQ, internal services, Prometheus) and `data`;
+#   - campaign-generation-worker/.env.generation-worker, copied from .env.example in that folder
+#     (git-ignored there by `.env.*`; a copy at the repository root would NOT be ignored).
+# Prometheus must scrape every replica, not the service name once:
+#   scrape_configs:
+#     - job_name: generation-worker
+#       dns_sd_configs: [{ names: [generation-worker], type: A, port: 8080 }]
+#   (metrics on :8080/metrics; probes on /health/live and /health/ready)
+services:
+  generation-worker:
+    build:
+      context: ./campaign-generation-worker
+      args:
+        VERSION: ${GW_VERSION:-dev}
+        COMMIT: ${GW_COMMIT:-unknown}
+    image: ${GW_IMAGE:-brightfield/generation-worker:dev}
+    env_file: ./campaign-generation-worker/.env.generation-worker
+    environment:
+      GW_DB_PATH: /data/generation.db
+      GW_HTTP_ADDR: ":8080"
+    # No `ports:`: the worker has no public API. Port 8080 (health + metrics)
+    # is reachable from the networks below only, never through Traefik.
+    expose: ["8080"]
+    volumes:
+      - generation-worker-data:/data # SQLite task log shared by all replicas (SAD ADR-03)
+    tmpfs:
+      - /tmp:size=256m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The image HEALTHCHECK probes /health/live (every 5 s, `generation-worker healthcheck`).
+    # Readiness (/health/ready) is for monitoring and experiments, not for restarts.
+    restart: unless-stopped
+    # SIGTERM stops consuming and waits for the tasks in progress. A task still running after
+    # this period is killed with the container and redelivered by RabbitMQ (never lost).
+    # The bounded grace period (GW_SHUTDOWN_GRACE) is enforced from step 3.5.
+    stop_grace_period: 35s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [backend, data]
+
+volumes:
+  generation-worker-data:

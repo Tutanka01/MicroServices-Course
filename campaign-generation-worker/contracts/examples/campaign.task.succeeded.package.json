@@ -1,0 +1,23 @@
+{
+  "messageId": "msg_b3cb66d9e6df80c7b3a5674f",
+  "messageType": "campaign.task.succeeded",
+  "schemaVersion": "1.0",
+  "jobId": "job_789",
+  "taskId": "task_789_package",
+  "campaignId": "cmp_123",
+  "companyId": "company_001",
+  "taskType": "PACKAGING",
+  "run": 1,
+  "attempt": 1,
+  "correlationId": "c0a8-41f2-job_789",
+  "occurredAt": "2026-11-06T10:15:30.123Z",
+  "assets": [
+    {
+      "fileId": "file_950",
+      "kind": "PACKAGE",
+      "contentType": "application/zip",
+      "sizeBytes": 482113
+    }
+  ],
+  "error": null
+}

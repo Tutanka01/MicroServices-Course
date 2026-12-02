@@ -1,0 +1,65 @@
+<task>
+Channel: {{.ChannelLabel}}
+Asset: {{.KindLabel}}
+</task>
+
+<brand_profile>
+{{- with .Brand}}
+{{- if .Name}}
+Name: {{.Name}}
+{{- end}}
+{{- if .Mission}}
+Mission: {{.Mission}}
+{{- end}}
+{{- if .Vision}}
+Vision: {{.Vision}}
+{{- end}}
+{{- if .Background}}
+Background: {{.Background}}
+{{- end}}
+{{- if .Tone}}
+Tone of voice: {{.Tone}}
+{{- end}}
+{{- if .Values}}
+Values:
+{{- range .Values}}
+- {{.}}
+{{- end}}
+{{- end}}
+{{- end}}
+</brand_profile>
+
+<campaign_analysis>
+{{- with .Analysis}}
+{{- if .SourceLanguage}}
+Language of the brief: {{.SourceLanguage}}
+{{- end}}
+Summary:
+{{.Summary}}
+{{- if .Objectives}}
+Objectives:
+{{- range .Objectives}}
+- {{.}}
+{{- end}}
+{{- end}}
+{{- if .TargetAudience}}
+Target audience: {{.TargetAudience}}
+{{- end}}
+Key messages:
+{{- range .KeyMessages}}
+- {{.}}
+{{- end}}
+{{- if .ProductFacts}}
+Product facts:
+{{- range .ProductFacts}}
+- {{.}}
+{{- end}}
+{{- end}}
+{{- if .Tone}}
+Tone of the campaign: {{.Tone}}
+{{- end}}
+{{- if .CallToAction}}
+Call to action: {{.CallToAction}}
+{{- end}}
+{{- end}}
+</campaign_analysis>

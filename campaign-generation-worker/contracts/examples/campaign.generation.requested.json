@@ -1,0 +1,30 @@
+{
+  "messageId": "msg_001",
+  "messageType": "campaign.generation.requested",
+  "schemaVersion": "1.1",
+  "jobId": "job_789",
+  "taskId": "task_789_linkedin_post",
+  "campaignId": "cmp_123",
+  "companyId": "company_001",
+  "taskType": "TEXT_GENERATION",
+  "run": 1,
+  "attempt": 1,
+  "correlationId": "c0a8-41f2-job_789",
+  "input": {
+    "briefFileId": "file_456",
+    "channel": "LINKEDIN",
+    "assetKind": "POST",
+    "brandProfileVersion": "brand_v3",
+    "guidelineVersion": "v2",
+    "analysis": {
+      "sourceLanguage": "fr",
+      "summary": "Launch of the X200 industrial pump, 30% more energy efficient.",
+      "objectives": ["Generate leads from plant managers"],
+      "targetAudience": "Plant and maintenance managers in the food industry",
+      "keyMessages": ["30% lower energy use", "Drop-in replacement for the X100"],
+      "productFacts": ["Flow rate up to 200 m3/h"],
+      "tone": "Professional, confident",
+      "callToAction": "Book a demo"
+    }
+  }
+}

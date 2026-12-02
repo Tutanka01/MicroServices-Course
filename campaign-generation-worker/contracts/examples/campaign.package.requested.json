@@ -1,0 +1,39 @@
+{
+  "messageId": "msg_010",
+  "messageType": "campaign.package.requested",
+  "schemaVersion": "1.0",
+  "jobId": "job_789",
+  "taskId": "task_789_package",
+  "campaignId": "cmp_123",
+  "companyId": "company_001",
+  "taskType": "PACKAGING",
+  "run": 1,
+  "attempt": 1,
+  "correlationId": "c0a8-41f2-job_789",
+  "input": {
+    "campaignName": "Product Launch",
+    "brandProfileVersion": "brand_v3",
+    "assets": [
+      {
+        "taskId": "task_789_linkedin_post",
+        "taskType": "TEXT_GENERATION",
+        "channel": "LINKEDIN",
+        "assetKind": "POST",
+        "status": "SUCCEEDED",
+        "fileId": "file_900",
+        "contentType": "text/markdown",
+        "sizeBytes": 1834,
+        "guidelineVersion": "v2"
+      },
+      {
+        "taskId": "task_789_tiktok_video",
+        "taskType": "MEDIA_GENERATION",
+        "channel": "TIKTOK",
+        "assetKind": "VIDEO",
+        "status": "FAILED",
+        "guidelineVersion": "v4",
+        "error": { "code": "AI_PROVIDER_TIMEOUT", "message": "The generation provider did not respond in time." }
+      }
+    ]
+  }
+}

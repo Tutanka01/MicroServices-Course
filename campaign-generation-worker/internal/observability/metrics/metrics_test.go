@@ -1,0 +1,126 @@
+package metrics_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/metrics"
+)
+
+// scrape returns the body of GET /metrics.
+func scrape(t *testing.T, m *metrics.Metrics) string {
+	t.Helper()
+	srv := httptest.NewServer(m.Handler())
+	defer srv.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return string(body)
+}
+
+func TestMetricsExposed(t *testing.T) {
+	m := metrics.New(metrics.Build{Version: "v1.2.3", GoVersion: "go1.27.4"}, func() bool { return true })
+
+	text := domain.TaskTypeText
+	m.HandlerStarted(text)
+	m.HandlerStarted(domain.TaskTypePackaging)
+	m.HandlerFinished(text, 1500*time.Millisecond)
+	m.DeliveryDone(text, "succeeded", "")
+	m.DeliveryDone(text, "failed", domain.CodeInvalidMessage)
+	m.DeliveryDone(text, "failed", domain.CodeInvalidMessage)
+
+	body := scrape(t, m)
+	for _, want := range []string{
+		`gw_build_info{go_version="go1.27.4",version="v1.2.3"} 1`,
+		`gw_amqp_connected 1`,
+		`gw_tasks_total{error_code="",status="succeeded",task_type="TEXT_GENERATION"} 1`,
+		`gw_tasks_total{error_code="INVALID_MESSAGE",status="failed",task_type="TEXT_GENERATION"} 2`,
+		`gw_task_duration_seconds_bucket{task_type="TEXT_GENERATION",le="1"} 0`,
+		`gw_task_duration_seconds_bucket{task_type="TEXT_GENERATION",le="2"} 1`,
+		`gw_task_duration_seconds_bucket{task_type="TEXT_GENERATION",le="300"} 1`,
+		`gw_task_duration_seconds_count{task_type="TEXT_GENERATION"} 1`,
+		`gw_task_duration_seconds_count{task_type="PACKAGING"} 0`,
+		`gw_tasks_in_flight{task_type="TEXT_GENERATION"} 0`,
+		`gw_tasks_in_flight{task_type="PACKAGING"} 1`,
+	} {
+		assert.Contains(t, body, want)
+	}
+	for _, forbidden := range []string{"companyId", "company_id", "taskId", "task_id"} {
+		assert.NotContains(t, body, forbidden, "no unbounded label")
+	}
+}
+
+func TestDurationBuckets(t *testing.T) {
+	assert.Equal(t, []float64{0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 180, 300}, metrics.DurationBuckets)
+}
+
+func TestAMQPConnectedFollowsTheConnection(t *testing.T) {
+	var connected atomic.Bool
+	m := metrics.New(metrics.Build{}, connected.Load)
+
+	assert.Contains(t, scrape(t, m), "gw_amqp_connected 0")
+	connected.Store(true)
+	assert.Contains(t, scrape(t, m), "gw_amqp_connected 1")
+	connected.Store(false)
+	assert.Contains(t, scrape(t, m), "gw_amqp_connected 0")
+}
+
+func TestInFlightReturnsToZero(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	const n = 50
+	done := make(chan struct{})
+	for range n {
+		go func() {
+			m.HandlerStarted(domain.TaskTypeText)
+			m.HandlerFinished(domain.TaskTypeText, time.Millisecond)
+			done <- struct{}{}
+		}()
+	}
+	for range n {
+		<-done
+	}
+
+	body := scrape(t, m)
+	assert.Contains(t, body, `gw_tasks_in_flight{task_type="TEXT_GENERATION"} 0`)
+	assert.Contains(t, body, `gw_task_duration_seconds_count{task_type="TEXT_GENERATION"} 50`)
+}
+
+func TestUnknownTaskTypeIsBounded(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	m.DeliveryDone("attacker-chosen-value", "dead_lettered", domain.CodeInvalidMessage)
+	m.DeliveryDone("", "dead_lettered", domain.CodeInvalidMessage)
+
+	body := scrape(t, m)
+	assert.Contains(t, body, `gw_tasks_total{error_code="INVALID_MESSAGE",status="dead_lettered",task_type="unknown"} 2`)
+	assert.NotContains(t, body, "attacker-chosen-value")
+}
+
+func TestOwnRegistry(t *testing.T) {
+	// Two instances must not collide (no global registry).
+	a := metrics.New(metrics.Build{}, nil)
+	b := metrics.New(metrics.Build{}, nil)
+	a.DeliveryDone(domain.TaskTypeText, "succeeded", "")
+
+	n, err := testutil.GatherAndCount(b.Registry(), "gw_tasks_total")
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	n, err = testutil.GatherAndCount(a.Registry(), "gw_tasks_total")
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.True(t, strings.HasPrefix(scrape(t, a), "# HELP"))
+}

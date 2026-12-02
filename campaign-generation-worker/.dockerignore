@@ -1,0 +1,9 @@
+# Send only what the build needs: no .env, no local data, no definitions with
+# password hashes, no notes.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go
+**/testdata/
