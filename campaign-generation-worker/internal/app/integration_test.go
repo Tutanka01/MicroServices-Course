@@ -53,6 +53,7 @@ func testConfig(t *testing.T) config.Config {
 		"GW_AMQP_PASSWORD":      pass,
 		"GW_AMQP_VHOST":         vhost,
 		"GW_DB_PATH":            filepath.Join(t.TempDir(), "generation.db"),
+		"GW_HTTP_ADDR":          "127.0.0.1:0", // any free port
 		"GW_BEST_PRACTICES_URL": "http://best-practices:8080",
 		"GW_AUTH_COMPANY_URL":   "http://auth-company:8080",
 		"GW_FILE_SERVICE_URL":   "http://file-service:8080",

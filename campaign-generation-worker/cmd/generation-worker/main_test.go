@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,15 +68,17 @@ func TestRunWorkerLogsStartup(t *testing.T) {
 	t.Setenv("GW_AUTH_COMPANY_URL", "http://auth-company:8080")
 	t.Setenv("GW_FILE_SERVICE_URL", "http://file-service:8080")
 	t.Setenv("GW_DB_PATH", filepath.Join(t.TempDir(), "generation.db"))
-	// Nothing listens there: the worker logs its startup, then fails to connect.
-	t.Setenv("GW_AMQP_HOST", "127.0.0.1")
-	t.Setenv("GW_AMQP_PORT", "1")
+	// The HTTP port is taken: the worker logs its startup, then fails at once
+	// (it would retry an unreachable broker forever).
+	taken := httptest.NewServer(http.NotFoundHandler())
+	defer taken.Close()
+	t.Setenv("GW_HTTP_ADDR", taken.Listener.Addr().String())
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"run"}, &stdout, &stderr)
 
 	if code != exitError {
-		t.Errorf("exit code = %d, want %d (no broker)", code, exitError)
+		t.Errorf("exit code = %d, want %d (port taken)", code, exitError)
 	}
 	out := stdout.String()
 	for _, want := range []string{`"message":"worker starting"`, `"service":"generation-worker"`, `"amqpURL":`, `"message":"worker failed"`} {

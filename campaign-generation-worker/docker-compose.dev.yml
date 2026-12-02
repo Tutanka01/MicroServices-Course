@@ -1,5 +1,7 @@
-# Local development stack. Start with `make dev-up`.
-# The ports are bound to localhost only.
+# Local development stack.
+#   make dev-up        RabbitMQ only (the worker runs on the host: make run)
+#   make dev-workers   RabbitMQ + 3 worker replicas in containers (profile "worker")
+# Ports are bound to localhost only; the worker publishes none.
 name: generation-worker-dev
 
 services:
@@ -17,3 +19,39 @@ services:
       timeout: 5s
       retries: 20
       start_period: 10s
+
+  # Same settings as deploy/compose.generation-worker.yml, with dev values.
+  # The AMQP credentials come from the shell or from .env (never committed).
+  generation-worker:
+    profiles: ["worker"]
+    build:
+      context: .
+      args:
+        VERSION: ${GW_VERSION:-dev}
+        COMMIT: ${GW_COMMIT:-unknown}
+    image: generation-worker:dev
+    environment:
+      GW_AMQP_HOST: rabbitmq
+      GW_AMQP_USER: ${GW_AMQP_USER:-generation-worker}
+      GW_AMQP_PASSWORD: ${GW_AMQP_PASSWORD:-}
+      GW_LOG_LEVEL: ${GW_LOG_LEVEL:-info}
+      GW_TIME_SCALE: "60" # matches the demo definitions (retry delays / 60)
+      # Not called yet (walking skeleton); required by the configuration.
+      GW_BEST_PRACTICES_URL: http://best-practices:8080
+      GW_AUTH_COMPANY_URL: http://auth-company:8080
+      GW_FILE_SERVICE_URL: http://file-service:8080
+    volumes:
+      - worker-data:/data # task log shared by the replicas
+    tmpfs:
+      - /tmp:size=256m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 35s # tasks still running after it are killed and redelivered (bounded grace: step 3.5)
+
+volumes:
+  worker-data:

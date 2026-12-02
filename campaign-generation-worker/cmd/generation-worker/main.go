@@ -9,6 +9,10 @@
 //	generation-worker run       load the configuration and run the worker until
 //	                            SIGINT or SIGTERM (walking skeleton: text and
 //	                            packaging tasks fail as not implemented yet)
+//	generation-worker healthcheck
+//	                            probe the local /health/live (GW_HTTP_ADDR);
+//	                            exit 0 on 200, else 1 (Docker HEALTHCHECK: the
+//	                            distroless image has no curl)
 //	generation-worker version   print version information
 package main
 
@@ -54,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case "run":
 		return runWorker(stdout, stderr)
+	case "healthcheck":
+		return healthcheck(os.Getenv("GW_HTTP_ADDR"), stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
 		printUsage(stderr)
@@ -104,8 +110,9 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage: generation-worker <command>
 
 Commands:
-  run        start the worker
-  version    print version information
-  help       show this help
+  run          start the worker
+  healthcheck  probe the local liveness endpoint (exit 0 when healthy)
+  version      print version information
+  help         show this help
 `)
 }

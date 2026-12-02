@@ -9,8 +9,10 @@ LDFLAGS     := -s -w \
                -X $(MODULE)/internal/buildinfo.Version=$(VERSION) \
                -X $(MODULE)/internal/buildinfo.Commit=$(COMMIT)
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
+IMAGE       ?= generation-worker:dev
+DEV_COMPOSE := docker compose -f docker-compose.dev.yml
 
-.PHONY: help build run test test-integration dev-up dev-down fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run test test-integration docker-build dev-up dev-workers dev-down fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -28,11 +30,17 @@ test-integration: ## Run integration tests against the dev broker (needs GW_TEST
 	@test -n "$$GW_TEST_AMQP_URL" || { echo "GW_TEST_AMQP_URL is not set"; exit 1; }
 	go test -race -count=1 -p 1 -tags integration ./...
 
-dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
-	docker compose -f docker-compose.dev.yml up -d --wait
+docker-build: ## Build the container image (IMAGE=generation-worker:dev)
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) -t $(IMAGE) .
 
-dev-down: ## Stop the dev stack and remove its containers
-	docker compose -f docker-compose.dev.yml down
+dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
+	$(DEV_COMPOSE) up -d --wait
+
+dev-workers: ## Start RabbitMQ + 3 worker containers (needs GW_AMQP_PASSWORD, see README)
+	GW_VERSION=$(VERSION) GW_COMMIT=$(COMMIT) $(DEV_COMPOSE) --profile worker up -d --build --wait --scale generation-worker=3
+
+dev-down: ## Stop the dev stack (workers included) and remove its containers
+	$(DEV_COMPOSE) --profile worker down
 
 fmt: ## Format the code
 	gofmt -w .
