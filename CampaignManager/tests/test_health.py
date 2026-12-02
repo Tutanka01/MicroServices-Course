@@ -38,12 +38,12 @@ def test_live_returns_ok(app: FastAPI) -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_ready_without_checks_is_ready(app: FastAPI) -> None:
+def test_ready_with_only_the_database_check_is_ready(app: FastAPI) -> None:
     with TestClient(app) as client:
         response = client.get("/health/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "checks": {}}
+    assert response.json() == {"status": "ready", "checks": {"database": "ok"}}
 
 
 def test_ready_when_all_checks_pass(app: FastAPI) -> None:
@@ -80,4 +80,4 @@ def test_not_ready_when_a_check_times_out(app: FastAPI, monkeypatch: pytest.Monk
         response = client.get("/health/ready")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"broker": "failed"}
+    assert response.json()["checks"]["broker"] == "failed"

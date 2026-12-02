@@ -2,8 +2,10 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI
+from sqlalchemy.engine import make_url
 
 from app import __version__
 from app.api import health
@@ -11,6 +13,7 @@ from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.db.database import create_engine, db_ready_check, init_db
 
 API_PREFIX = "/api/v1"
 
@@ -19,9 +22,20 @@ API_PREFIX = "/api/v1"
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Open and close shared resources (database, broker, background loops).
 
-    Resources are added in later commits.
+    The broker and background loops are added in later commits.
     """
-    yield
+    settings: Settings = app.state.settings
+    db_file = make_url(settings.database_url).database
+    if db_file:
+        Path(db_file).parent.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(settings.database_url, settings.sqlite_busy_timeout_ms)
+    await init_db(engine)
+    app.state.engine = engine
+    health.add_readiness_check(app, "database", db_ready_check(engine))
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
