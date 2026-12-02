@@ -1,0 +1,29 @@
+<task>
+Channel: LinkedIn
+Asset: post
+</task>
+
+<brand_profile>
+Name: Acme Pumps
+Mission: Move fluids with less energy.
+Tone of voice: Expert and friendly
+Values:
+- Reliability
+- Sustainability
+</brand_profile>
+
+<campaign_analysis>
+Language of the brief: fr
+Summary:
+Launch of the X200 industrial pump, 30% more energy efficient.
+Objectives:
+- Generate leads from plant managers
+Target audience: Plant and maintenance managers in the food industry
+Key messages:
+- 30% lower energy use
+- Drop-in replacement for the X100
+Product facts:
+- Flow rate up to 200 m3/h
+Tone of the campaign: Professional, confident
+Call to action: Book a demo
+</campaign_analysis>
