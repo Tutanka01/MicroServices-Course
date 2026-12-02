@@ -1,0 +1,64 @@
+"""Access to the SQLite database of the service (knowledge_db)."""
+
+import sqlite3
+from pathlib import Path
+
+# Tables of the database. "IF NOT EXISTS" makes it safe to run on every startup.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS guideline_versions (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel               TEXT    NOT NULL,
+    version               TEXT    NOT NULL,
+    version_number        INTEGER NOT NULL,
+    rules                 TEXT    NOT NULL,
+    format_specifications TEXT    NOT NULL,
+    change_note           TEXT    NOT NULL,
+    published_by          TEXT    NOT NULL,
+    published_at          TEXT    NOT NULL,
+    is_active             INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (channel, version)
+);
+
+-- Exactly one active version per channel: the database itself refuses a second one
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_version_per_channel
+    ON guideline_versions (channel) WHERE is_active = 1;
+"""
+
+
+def connect(database_path: str) -> sqlite3.Connection:
+    """Open a connection to the database, creating its folder if needed."""
+    Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+    # timeout=5: wait up to 5 s if the database is busy (architecture document)
+    connection = sqlite3.connect(database_path, timeout=5)
+    # Rows behave like dictionaries: row["channel"]
+    connection.row_factory = sqlite3.Row
+    # WAL mode: reading does not block writing (architecture document)
+    connection.execute("PRAGMA journal_mode=WAL")
+    return connection
+
+
+def init_db(database_path: str) -> None:
+    """Create the tables if they do not exist yet."""
+    connection = connect(database_path)
+    try:
+        connection.executescript(SCHEMA)
+    finally:
+        connection.close()
+
+
+
+def get_guideline(database_path: str, channel: str, version: str | None = None) -> sqlite3.Row | None:
+    """Return the active version of a channel, or a pinned version if one is given."""
+    connection = connect(database_path)
+    try:
+        if version is None:
+            return connection.execute(
+                "SELECT * FROM guideline_versions WHERE channel = ? AND is_active = 1",
+                (channel,),
+            ).fetchone()
+        return connection.execute(
+            "SELECT * FROM guideline_versions WHERE channel = ? AND version = ?",
+            (channel, version),
+        ).fetchone()
+    finally:
+        connection.close()

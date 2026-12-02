@@ -1,0 +1,4 @@
+# Libraries only needed for development and tests (not in the Docker image)
+-r requirements.txt
+pytest==8.4.2
+httpx2==2.16.0
