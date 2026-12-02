@@ -2,12 +2,13 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
+from app.db.models import Campaign
 from app.domain.enums import Channel
 from app.services import campaign_service
 
@@ -33,6 +34,22 @@ class CampaignOut(BaseModel):
     status: str
 
 
+class CampaignList(BaseModel):
+    items: list[CampaignOut]
+    page: int
+    pageSize: int
+    total: int
+
+
+def _to_out(campaign: Campaign) -> CampaignOut:
+    return CampaignOut(
+        campaignId=campaign.id,
+        name=campaign.name,
+        channels=campaign.channels,
+        status=campaign.status,
+    )
+
+
 @router.post("", status_code=201)
 async def create_campaign(
     body: CampaignCreate,
@@ -43,9 +60,31 @@ async def create_campaign(
     campaign = await campaign_service.create_campaign(
         session, user.company_id, user.user_id, body.name, body.channels
     )
-    return CampaignOut(
-        campaignId=campaign.id,
-        name=campaign.name,
-        channels=campaign.channels,
-        status=campaign.status,
+    return _to_out(campaign)
+
+
+@router.get("")
+async def list_campaigns(
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    pageSize: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> CampaignList:
+    campaigns, total = await campaign_service.list_campaigns(
+        session, user.company_id, page, pageSize
     )
+    return CampaignList(
+        items=[_to_out(c) for c in campaigns], page=page, pageSize=pageSize, total=total
+    )
+
+
+@router.get("/{campaign_id}")
+async def get_campaign(
+    campaign_id: str,
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CampaignOut:
+    campaign = await campaign_service.get_campaign_for_company(
+        session, campaign_id, user.company_id
+    )
+    return _to_out(campaign)
