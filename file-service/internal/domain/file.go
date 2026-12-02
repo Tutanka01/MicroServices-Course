@@ -26,6 +26,7 @@ const (
 	ReasonCampaign      DeleteReason = "CAMPAIGN"       // deleteObjects by campaignId
 	ReasonRetention     DeleteReason = "RETENTION"      // older than the retention period (BR8)
 	ReasonCompanyClosed DeleteReason = "COMPANY_CLOSED" // account closed (BR8)
+	ReasonAbandoned     DeleteReason = "ABANDONED"      // upload never finished (janitor)
 )
 
 // Labels link a file to the campaign-manager resources. The File Service only
