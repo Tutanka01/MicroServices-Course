@@ -121,10 +121,15 @@ func (s *slowSource) Read(p []byte) (int, error) {
 // it read the source (the request body of the caller) after it has returned.
 func TestPutStopsReadingSourceWhenItReturns(t *testing.T) {
 	var requests atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		// Reading the start of the body makes the client send it (the upload
+		// uses "Expect: 100-continue"); the rest is left unread.
+		if _, err := io.CopyN(io.Discard, r.Body, 16<<10); err != nil {
+			t.Errorf("fake server: read the start of the body: %v", err)
+		}
 		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(http.StatusForbidden) // answers without reading the body
+		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>denied</Message></Error>`)
 	}))
 	defer srv.Close()
