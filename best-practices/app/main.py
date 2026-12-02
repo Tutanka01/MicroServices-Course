@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.config import load_settings
 from app.db import init_db
+from app.seed import seed_initial_guidelines
 
 
 @asynccontextmanager
@@ -13,6 +14,7 @@ async def lifespan(app: FastAPI):
     """Runs once when the service starts (before yield) and when it stops (after yield)."""
     settings = load_settings()
     init_db(settings.database_path)
+    seed_initial_guidelines(settings.database_path)
     yield
 
 
