@@ -86,7 +86,8 @@ cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
 docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
 internal/config/         environment configuration, validation, time model
-internal/domain/         task and result messages, validation, asset catalogue, error codes
+internal/domain/         task and result messages, validation, asset catalogue, error codes, generation inputs
+internal/llm/            provider interface, simulator, prompt, output checks and repair, Markdown rendering
 internal/observability/  structured logging (later: metrics, health)
 ```
 
