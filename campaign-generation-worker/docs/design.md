@@ -95,9 +95,12 @@ Every result carries the same envelope (`schemaVersion` `1.0`), plus `occurredAt
 
 A failed result has `assets: []` and `error: {code, message, retryable, retriesExhausted}`.
 
-**(pending, campaign-manager)** The allowed values of `kind`, and whether optional fields such as generation
-metadata (model, tokens) may be added. The JSON Schemas will live in `contracts/` and then move to
-`docs/api/messages/` (SAD 3.7).
+- `kind` is the task's `input.assetKind` (`POST`, `ARTICLE`…). For the packaging task it is `PACKAGE`, and the
+  only asset is the ZIP: the manifest stays inside it.
+- The campaign-manager ignores unknown fields. We may add an optional `generation` object (model, tokens) in
+  schema `1.x`, but never prompts or brief content (SAD §4.5).
+
+The JSON Schemas will live in `contracts/` and then move to `docs/api/messages/` (SAD 3.7).
 
 ### 3.2 HTTP calls (internal network)
 
@@ -209,9 +212,16 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 | Provider hanging | 4 × 180 s + 10 + 60 + 300 s + 3 postponements ≈ **22 min**, under the 30 min target |
 | Provider answering errors | ≈ 9 min |
 
-The campaign-manager's watchdog counts from the last `task.started`, attempt by attempt. For text tasks it was raised
-to 9 min (15 s in the demo). **(pending)** This is still shorter than our attempt deadline plus the longest retry
-delay; see the open point with the campaign-manager.
+The LLM timeout stays at **180 s** (SAD Table 13). On top of it, each text attempt has an end-to-end **deadline of
+10 min** (`GW_TEXT_TASK_DEADLINE`). It is a safety net, not an expected duration: the longest legitimate attempt is a
+generation call and one repair call that each take up to 180 s, plus three internal HTTP calls (5 s each), so
+375 s. The deadline only cuts an attempt that is stuck elsewhere. The R4 figures above do not change: when the
+provider hangs, the call times out after 180 s and there is no repair call.
+
+The campaign-manager's watchdog counts from the last `task.started`, attempt by attempt. It must cover one attempt
+plus the longest retry delay: 10 min + 5 min, so **16 min** for text tasks (agreed). In the demo, the deadline is
+30 s and not 10 s, because internal HTTP timeouts are not scaled (§5.6). The demo watchdog must therefore be set
+directly, to 40 s, instead of being 16 min ÷ 60.
 
 ### 5.6 Demo timings
 
@@ -306,5 +316,5 @@ The demo LLM timeout has a floor of 6 s, so that a normal 3 s call never times o
 | No package task schema | Defined (assets with status, file, type, size) | Needed to build the ZIP and the manifest |
 | Python libraries (§4) | Go equivalents | Language choice for this worker |
 | Breaker sends tasks "straight to retry" | Postponement does not use an attempt | Avoids failing tasks after a short outage |
-| Watchdog 5 min for text | 9 min, counted per attempt (agreed) | Must cover one attempt plus the longest retry delay |
+| Watchdog 5 min for text | 16 min, counted per attempt (agreed); 40 s in the demo | Must cover one attempt (deadline 10 min) plus the longest retry delay |
 | Every service validates the JWT | No auth on internal worker calls (MVP) | Accepted risk, see §7 |

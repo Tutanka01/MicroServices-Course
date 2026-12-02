@@ -44,13 +44,13 @@ type Result struct {
 
 // ResultAsset is a file produced by the task.
 //
-// Kind holds the asset kind (POST, ARTICLE…) for text assets. Its value for
-// the package is still to agree with the campaign manager (Q7).
+// Kind is the input.assetKind of a text task (POST, ARTICLE…), or KindPackage
+// for the ZIP of a packaging task.
 type ResultAsset struct {
-	FileID      string `json:"fileId"`
-	Kind        string `json:"kind"`
-	ContentType string `json:"contentType"`
-	SizeBytes   int64  `json:"sizeBytes"`
+	FileID      string    `json:"fileId"`
+	Kind        AssetKind `json:"kind"`
+	ContentType string    `json:"contentType"`
+	SizeBytes   int64     `json:"sizeBytes"`
 }
 
 // ResultError describes why a task failed. Message is the constant message of

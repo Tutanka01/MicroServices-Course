@@ -42,6 +42,9 @@ const (
 	KindMetaDescription AssetKind = "META_DESCRIPTION"
 )
 
+// KindPackage is the kind of the campaign ZIP in a packaging result.
+const KindPackage AssetKind = "PACKAGE"
+
 // textCatalogue lists the text assets of each channel, as agreed with the
 // campaign-manager owner (docs/design.md).
 var textCatalogue = map[Channel][]AssetKind{
