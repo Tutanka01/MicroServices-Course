@@ -9,8 +9,10 @@ LDFLAGS     := -s -w \
                -X $(MODULE)/internal/buildinfo.Version=$(VERSION) \
                -X $(MODULE)/internal/buildinfo.Commit=$(COMMIT)
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
+DEV_ENV     := deploy/minio/dev.env
+DEV_COMPOSE := docker compose --env-file $(DEV_ENV) -f docker-compose.dev.yml
 
-.PHONY: help build run test cover fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -23,6 +25,31 @@ run: build ## Build and run the service
 
 test: ## Run unit tests with the race detector
 	go test -race -count=1 ./...
+
+# The secrets are read from $(DEV_ENV) inside the recipe, never echoed by make.
+test-integration: ## Run integration tests against the dev stack (make dev-up first)
+	@test -f $(DEV_ENV) || { echo "$(DEV_ENV) is missing: run make dev-up first"; exit 1; }
+	@set -a && . ./$(DEV_ENV) && set +a && \
+	FS_TEST_MINIO_ENDPOINT="$${FS_TEST_MINIO_ENDPOINT:-127.0.0.1:$${FS_DEV_MINIO_PORT:-9000}}" \
+	FS_TEST_MINIO_ACCESS_KEY="$$FS_MINIO_ACCESS_KEY" FS_TEST_MINIO_SECRET_KEY="$$FS_MINIO_SECRET_KEY" \
+	go test -race -count=1 -p 1 -tags integration ./...
+
+dev-env: $(DEV_ENV) ## Generate the local dev secrets once (git-ignored)
+
+$(DEV_ENV):
+	sh deploy/minio/gen-dev-env.sh $@
+
+# `up --wait` counts the one-shot minio-init as failed once it exits, even with
+# code 0: wait for MinIO, then run the init in the foreground (exit code checked).
+dev-up: $(DEV_ENV) ## Start the dev stack (MinIO + bucket, encryption, service user)
+	$(DEV_COMPOSE) up -d --wait minio
+	$(DEV_COMPOSE) run --rm minio-init
+
+dev-down: $(DEV_ENV) ## Stop the dev stack and remove its containers (keeps data)
+	$(DEV_COMPOSE) down
+
+dev-clean: $(DEV_ENV) ## Stop the dev stack and delete its MinIO data volume
+	$(DEV_COMPOSE) down --volumes
 
 cover: ## Run unit tests and print the coverage per function
 	go test -count=1 -coverprofile=coverage.out ./...

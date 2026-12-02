@@ -1,0 +1,55 @@
+# Local development stack of the File Service: MinIO and its one-shot setup.
+# Start with `make dev-up`, stop with `make dev-down`.
+#
+# Secrets are read from deploy/minio/dev.env, generated locally and git-ignored
+# (`make dev-env`, see deploy/minio/README.md). Ports are bound to localhost only.
+#
+# Images: the official minio/minio and minio/mc images are no longer published;
+# pgsty/minio and pgsty/mc are the community-maintained builds, pinned to an
+# exact release.
+name: file-service-dev
+
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make dev-env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make dev-env}
+      # Static KMS key of the demo (D13): enables SSE-S3. Production: a real KMS.
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?run make dev-env}
+    ports:
+      - "127.0.0.1:${FS_DEV_MINIO_PORT:-9000}:9000"          # S3 API
+      - "127.0.0.1:${FS_DEV_MINIO_CONSOLE_PORT:-9001}:9001"  # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Bucket, default SSE-S3 encryption, file-service user and policy (D13, D14).
+  # Runs once and exits; the file-service container must wait for it with
+  # `condition: service_completed_successfully`.
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/deploy/init.sh"]
+    environment:
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make dev-env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make dev-env}
+      FS_MINIO_BUCKET: brightfield-files
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?run make dev-env}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?run make dev-env}
+      FS_DEV_OTHER_BUCKET: brightfield-other # dev only, for the integration tests
+    volumes:
+      - ./deploy/minio/init.sh:/deploy/init.sh:ro
+    restart: "no"
+
+volumes:
+  minio-data:

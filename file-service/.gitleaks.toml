@@ -12,4 +12,5 @@ paths = [
   '''(^|/)implementation\.md$''',
   '''(^|/)bin/''',
   '''(^|/)data/''',
+  '''(^|/)deploy/minio/dev\.env$''',
 ]
