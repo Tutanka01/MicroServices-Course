@@ -8,6 +8,8 @@ from fastapi import APIRouter, FastAPI
 from app import __version__
 from app.api import health
 from app.config import Settings, get_settings
+from app.core.correlation import CorrelationIdMiddleware
+from app.core.logging import configure_logging
 
 API_PREFIX = "/api/v1"
 
@@ -24,6 +26,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI application."""
     settings = settings or get_settings()
+    configure_logging(settings)
 
     app = FastAPI(
         title="Brightfield Campaign Manager",
@@ -32,6 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.add_middleware(CorrelationIdMiddleware)
     health.init_readiness_checks(app)
 
     app.include_router(health.router)
