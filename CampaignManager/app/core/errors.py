@@ -28,6 +28,10 @@ class ForbiddenError(AppError):
     status_code, code = 403, "INSUFFICIENT_ROLE"
 
 
+class ValidationFailedError(AppError):
+    status_code, code = 400, "VALIDATION_ERROR"
+
+
 class ConflictError(AppError):
     status_code, code = 409, "CONFLICT"
 
