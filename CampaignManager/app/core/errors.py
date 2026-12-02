@@ -1,9 +1,12 @@
 """Unified error model (SAD section 3.3): {"error": {"code", "message"}, "correlationId"}."""
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+log = structlog.get_logger()
 
 
 class AppError(Exception):
@@ -85,3 +88,11 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = "RESOURCE_NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
         return _response(request, exc.status_code, code, str(exc.detail), exc.headers)
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+        # Runs outside CorrelationIdMiddleware, so the header is added here.
+        log.exception("unhandled_error")
+        cid = request.scope.get("state", {}).get("correlation_id")
+        headers = {"X-Correlation-ID": cid} if cid else None
+        return _response(request, 500, "INTERNAL_ERROR", "Internal server error.", headers)

@@ -39,6 +39,28 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
+def test_unhandled_exception_is_500_with_unified_format_and_header() -> None:
+    app = FastAPI()
+    app.add_middleware(CorrelationIdMiddleware)
+    register_error_handlers(app)
+
+    @app.get("/boom")
+    def boom() -> None:
+        raise RuntimeError("secret detail")
+
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.get("/boom", headers={HEADER: "cid-500"})
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL_ERROR", "message": "Internal server error."},
+        "correlationId": "cid-500",
+    }
+    assert response.headers[HEADER] == "cid-500"
+    assert "secret detail" not in response.text
+
+
 @pytest.mark.parametrize("index", range(len(CASES)))
 def test_app_errors_use_unified_format(index: int) -> None:
     _, status, code, retry_after = CASES[index]

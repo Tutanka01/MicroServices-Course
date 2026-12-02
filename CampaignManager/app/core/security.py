@@ -1,12 +1,11 @@
 """JWT validation (ADR-05). Contract proposed by the Auth owner, pending team confirmation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
 import jwt
-import structlog
 from fastapi import Depends, Request
 
 from app.core.errors import ForbiddenError, UnauthorizedError
@@ -18,15 +17,14 @@ ROLES = {"marketing_user", "platform_admin"}
 PLATFORM_COMPANY_ID = "00000000-0000-0000-0000-000000000000"
 REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "userId", "companyId", "role"]
 
-log = structlog.get_logger()
-
 
 @dataclass(frozen=True)
 class CurrentUser:
     user_id: str
     company_id: str
     role: str
-    raw_token: str = ""  # forwarded to internal services, never logged
+    # Forwarded to internal services. repr=False keeps it out of any log of the user.
+    raw_token: str = field(default="", repr=False)
 
 
 def _invalid() -> UnauthorizedError:
@@ -35,7 +33,7 @@ def _invalid() -> UnauthorizedError:
 
 
 @lru_cache
-def _load_key(inline: str | None, path: Path | None) -> str | None:
+def load_public_key(inline: str | None, path: Path | None) -> str | None:
     if inline:
         return inline
     try:
@@ -50,9 +48,8 @@ def get_current_user(request: Request) -> CurrentUser:
     if scheme.lower() != "bearer" or not token:
         raise _invalid()
 
-    key = _load_key(settings.jwt_public_key, settings.jwt_public_key_path)
-    if key is None:
-        log.error("jwt_public_key_not_configured")
+    key = load_public_key(settings.jwt_public_key, settings.jwt_public_key_path)
+    if key is None:  # the lifespan already warned about it at startup
         raise _invalid()
 
     try:

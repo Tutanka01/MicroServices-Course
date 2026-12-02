@@ -67,7 +67,7 @@ async def create_campaign(
 async def list_campaigns(
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=100_000)] = 1,  # caps the SQLite offset
     pageSize: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> CampaignList:
     campaigns, total = await campaign_service.list_campaigns(

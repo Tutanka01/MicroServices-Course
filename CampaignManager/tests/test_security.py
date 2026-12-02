@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.core.errors import register_error_handlers
 from app.core.security import PLATFORM_COMPANY_ID, CurrentUser, get_current_user, require_role
+from app.main import create_app
 from tests.utils.tokens import COMPANY_ID, generate_keypair, make_token, payload
 
 MARKETING_ONLY = require_role("marketing_user")
@@ -109,3 +110,18 @@ def test_public_key_is_read_from_a_file(tmp_path: Path) -> None:
     response = client.get("/marketing", headers=_bearer(make_token(PRIVATE)))
 
     assert response.status_code == 200
+
+
+def test_repr_of_the_user_does_not_leak_the_token() -> None:
+    user = CurrentUser("u", "c", "marketing_user", raw_token="secret-token")
+
+    assert "secret-token" not in repr(user)
+
+
+def test_startup_warns_when_no_public_key_is_configured(capsys: pytest.CaptureFixture) -> None:
+    app = create_app(Settings(jwt_public_key=None, jwt_public_key_path=None))
+
+    with TestClient(app):
+        pass
+
+    assert "jwt_public_key_not_configured" in capsys.readouterr().out

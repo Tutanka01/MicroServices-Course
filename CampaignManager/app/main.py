@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import structlog
 from fastapi import APIRouter, FastAPI
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -14,9 +15,12 @@ from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.core.security import load_public_key
 from app.db.database import create_engine, db_ready_check, init_db
 
 API_PREFIX = "/api/v1"
+
+log = structlog.get_logger()
 
 
 @asynccontextmanager
@@ -26,6 +30,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     The broker and background loops are added in later commits.
     """
     settings: Settings = app.state.settings
+    if load_public_key(settings.jwt_public_key, settings.jwt_public_key_path) is None:
+        log.warning("jwt_public_key_not_configured")  # every authenticated request will get 401
     db_file = make_url(settings.database_url).database
     if db_file:
         Path(db_file).parent.mkdir(parents=True, exist_ok=True)

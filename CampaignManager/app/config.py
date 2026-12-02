@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,7 +25,7 @@ class Settings(BaseSettings):
     # Service
     service_name: str = "campaign-manager"
     environment: str = "development"
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # Storage (ADR-03: one SQLite file per service, WAL mode)
     database_url: str = "sqlite+aiosqlite:///./data/campaign.db"
@@ -37,7 +39,6 @@ class Settings(BaseSettings):
     guidelines_base_url: str = "http://best-practices:8080"
 
     # JWT validation (ADR-05)
-    jwt_algorithm: str = "RS256"
     jwt_public_key: str | None = None
     jwt_public_key_path: Path | None = None
 
@@ -59,6 +60,11 @@ class Settings(BaseSettings):
     text_task_timeout_s: int = 300
     image_task_timeout_s: int = 600
     video_task_timeout_s: int = 3000
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper_log_level(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
 
 
 @lru_cache
