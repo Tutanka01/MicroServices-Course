@@ -6,9 +6,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, FastAPI
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
-from app.api import health
+from app.api import campaigns, health
 from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
@@ -31,6 +32,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(settings.database_url, settings.sqlite_busy_timeout_ms)
     await init_db(engine)
     app.state.engine = engine
+    # expire_on_commit=False: reading an attribute after commit must not trigger a lazy load.
+    app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     health.add_readiness_check(app, "database", db_ready_check(engine))
     try:
         yield
@@ -57,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
 
     api_router = APIRouter(prefix=API_PREFIX)
+    api_router.include_router(campaigns.router)
     app.include_router(api_router)
 
     return app
