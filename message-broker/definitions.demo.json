@@ -1,0 +1,201 @@
+{
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "users": [
+    {
+      "name": "admin",
+      "password_hash": "4EGrPFDNwTT8NhTyjipXBz8zjKaPNSVRGhbzyFPt7rhXx6a5",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    },
+    {
+      "name": "generation-worker",
+      "password_hash": "gJvHkhw0lPX1djyxTcb/zeQ6nHR0yCFp7h4cAxq6ePBqLBeg",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "analysis-worker",
+      "password_hash": "got6kMevXPfovI9dy99YwEHzGeY+gMiKypDdH87/F6jJaBo+",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    }
+  ],
+  "permissions": [
+    {
+      "user": "admin",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "generation-worker",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(campaign\\.results|campaign\\.retry)$",
+      "read": "^(campaign\\.generation|campaign\\.package)$"
+    },
+    {
+      "user": "analysis-worker",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(campaign\\.results|campaign\\.retry)$",
+      "read": "^campaign\\.analysis$"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "campaign.retry",
+      "vhost": "/",
+      "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "campaign.analysis",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "campaign.dead-letter"
+      }
+    },
+    {
+      "name": "campaign.generation",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "campaign.dead-letter"
+      }
+    },
+    {
+      "name": "campaign.media",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "campaign.dead-letter"
+      }
+    },
+    {
+      "name": "campaign.package",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "campaign.dead-letter"
+      }
+    },
+    {
+      "name": "campaign.results",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "campaign.dead-letter"
+      }
+    },
+    {
+      "name": "campaign.dead-letter",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "campaign.retry.10s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-message-ttl": 167,
+        "x-dead-letter-exchange": ""
+      }
+    },
+    {
+      "name": "campaign.retry.60s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": ""
+      }
+    },
+    {
+      "name": "campaign.retry.300s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-max-length": 10000,
+        "x-overflow": "reject-publish",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": ""
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "campaign.retry",
+      "vhost": "/",
+      "destination": "campaign.retry.10s",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "retry-delay": "10s"
+      }
+    },
+    {
+      "source": "campaign.retry",
+      "vhost": "/",
+      "destination": "campaign.retry.60s",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "retry-delay": "60s"
+      }
+    },
+    {
+      "source": "campaign.retry",
+      "vhost": "/",
+      "destination": "campaign.retry.300s",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "retry-delay": "300s"
+      }
+    }
+  ]
+}
