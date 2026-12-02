@@ -4,6 +4,7 @@ Shared RabbitMQ topology constants for the Campaign Analysis Worker (Agreement C
 All workers perform passive declares against pre-provisioned queues defined in
 message-broker/definitions.json (or message-broker/definitions.demo.json for demo mode).
 """
+from __future__ import annotations
 
 from typing import Final
 
