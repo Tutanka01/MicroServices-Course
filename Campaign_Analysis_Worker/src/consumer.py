@@ -26,6 +26,7 @@ from aio_pika.abc import (
 )
 import structlog
 
+from src.file_service_client import FileServiceClient
 from src.llm_client import LLMClient
 from src.queue_config import (
     ANALYSIS_QUEUE,
@@ -45,10 +46,12 @@ class AnalysisConsumer:
         self,
         rabbitmq_url: str,
         llm_client: LLMClient,
+        file_service_client: FileServiceClient,
         prefetch_count: int = 1,
     ) -> None:
         self.rabbitmq_url = rabbitmq_url
         self._llm_client = llm_client
+        self._file_service_client = file_service_client
         self.prefetch_count = prefetch_count
         self._connection: AbstractRobustConnection | None = None
         self._channel: AbstractChannel | None = None
@@ -217,9 +220,16 @@ class AnalysisConsumer:
                 run_id=run_id,
             )
 
-            # Placeholder log until Commits 5 & 6 persist to File Service and publish result
+            # Commit 5: persist the full analysis JSON in the File Service
+            analysis_file_id = await self._file_service_client.store_analysis(
+                payload=payload,
+                analysis_result=analysis_result,
+            )
+
+            # Placeholder log until Commit 6 publishes `campaign.task.succeeded` with summary
             log.info(
-                "llm_analysis_completed",
+                "analysis_file_stored",
+                analysis_file_id=analysis_file_id,
                 result_keys=list(analysis_result.keys()),
             )
 
