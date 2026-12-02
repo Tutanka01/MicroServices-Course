@@ -1,0 +1,1 @@
+export default function Status({value}){const label=value==="completed"?"Completed":value==="processing"?"Processing":value==="failed"?"Failed":value||"Pending";return <span className={`status ${value||"pending"}`}>{label}</span>}
