@@ -1,0 +1,20 @@
+# Local Python environment and caches (Windows venv does not work in Linux)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets must never be inside an image
+.env
+.env.*
+dev_keys/
+
+# Local database files
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Not needed to run the service
+tests/
+.git
