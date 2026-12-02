@@ -52,6 +52,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 5672, cfg.AMQP.Port)
 	assert.Equal(t, "/", cfg.AMQP.VHost)
 	assert.Equal(t, 30*time.Second, cfg.AMQP.Heartbeat)
+	assert.Equal(t, 5*time.Second, cfg.AMQP.ConfirmTimeout)
 
 	assert.Equal(t, 2*time.Second, cfg.HTTPClient.ConnectTimeout)
 	assert.Equal(t, 5*time.Second, cfg.HTTPClient.ResponseHeaderTimeout)

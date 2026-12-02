@@ -11,4 +11,5 @@ paths = [
   '''(^|/)\.env$''',
   '''(^|/)implementation\.md$''',
   '''(^|/)bin/''',
+  '''(^|/)deploy/rabbitmq/definitions[^/]*\.json$''',
 ]

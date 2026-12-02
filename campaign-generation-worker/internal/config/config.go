@@ -60,6 +60,8 @@ type AMQP struct {
 	Password  Secret        `env:"GW_AMQP_PASSWORD,required,notEmpty"`
 	VHost     string        `env:"GW_AMQP_VHOST" envDefault:"/"`
 	Heartbeat time.Duration `env:"GW_AMQP_HEARTBEAT" envDefault:"30s"`
+	// ConfirmTimeout bounds the wait for the broker's publisher confirm. Not scaled.
+	ConfirmTimeout time.Duration `env:"GW_AMQP_CONFIRM_TIMEOUT" envDefault:"5s"`
 }
 
 // URL returns the connection URL, password included. Never log it: use RedactedURL.
@@ -207,6 +209,7 @@ func (c Config) Validate() error {
 	}{
 		{"GW_SHUTDOWN_GRACE", c.ShutdownGrace},
 		{"GW_AMQP_HEARTBEAT", c.AMQP.Heartbeat},
+		{"GW_AMQP_CONFIRM_TIMEOUT", c.AMQP.ConfirmTimeout},
 		{"GW_HTTP_CONNECT_TIMEOUT", c.HTTPClient.ConnectTimeout},
 		{"GW_HTTP_RESPONSE_HEADER_TIMEOUT", c.HTTPClient.ResponseHeaderTimeout},
 		{"GW_HTTP_TRANSFER_TIMEOUT", c.HTTPClient.TransferTimeout},

@@ -45,6 +45,7 @@ The worker reads environment variables only. Every variable starts with `GW_`, e
 | `GW_AMQP_USER` / `GW_AMQP_PASSWORD` | required | RabbitMQ credentials |
 | `GW_AMQP_VHOST` | `/` | RabbitMQ virtual host |
 | `GW_AMQP_HEARTBEAT` | `30s` | AMQP heartbeat |
+| `GW_AMQP_CONFIRM_TIMEOUT` | `5s` | Wait for the broker to confirm a published message |
 | `GW_BEST_PRACTICES_URL` | required | Base URL of best-practices |
 | `GW_AUTH_COMPANY_URL` | required | Base URL of auth-company |
 | `GW_FILE_SERVICE_URL` | required | Base URL of file-service |

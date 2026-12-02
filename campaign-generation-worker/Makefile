@@ -10,7 +10,7 @@ LDFLAGS     := -s -w \
                -X $(MODULE)/internal/buildinfo.Commit=$(COMMIT)
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
 
-.PHONY: help build run test fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run test test-integration dev-up dev-down fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,6 +24,16 @@ run: build ## Build and run the worker
 test: ## Run unit tests with the race detector
 	go test -race -count=1 ./...
 
+test-integration: ## Run integration tests against the dev broker (needs GW_TEST_AMQP_URL, see make dev-up)
+	@test -n "$$GW_TEST_AMQP_URL" || { echo "GW_TEST_AMQP_URL is not set"; exit 1; }
+	go test -race -count=1 -tags integration ./...
+
+dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
+	docker compose -f docker-compose.dev.yml up -d --wait
+
+dev-down: ## Stop the dev stack and remove its containers
+	docker compose -f docker-compose.dev.yml down
+
 fmt: ## Format the code
 	gofmt -w .
 
@@ -33,8 +43,8 @@ fmt-check: ## Fail if some files are not gofmt-formatted
 vet: ## Run go vet
 	go vet ./...
 
-lint: ## Run golangci-lint
-	golangci-lint run ./...
+lint: ## Run golangci-lint (integration tests included)
+	golangci-lint run --build-tags integration ./...
 
 secrets: ## Scan the worker folder for committed secrets
 	gitleaks dir --config .gitleaks.toml --redact --no-banner .
