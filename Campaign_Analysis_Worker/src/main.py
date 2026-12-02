@@ -1,5 +1,7 @@
 """Entry point for the Campaign Analysis Worker service."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import os
@@ -8,6 +10,7 @@ import signal
 import structlog
 
 from src.consumer import AnalysisConsumer
+from src.llm_client import LLMClient
 
 
 def configure_logging() -> None:
@@ -35,8 +38,19 @@ async def run() -> None:
         "RABBITMQ_URL",
         "amqp://analysis-worker:analysis-worker-pass@localhost:5672/",
     )
+    llm_service_url = os.getenv("LLM_SERVICE_URL", "http://llm-api:8080")
+    llm_endpoint = os.getenv("LLM_ANALYSIS_ENDPOINT", "/api/v1/analyze")
+    llm_timeout_seconds = float(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
 
-    consumer = AnalysisConsumer(rabbitmq_url=rabbitmq_url)
+    llm_client = LLMClient(
+        base_url=llm_service_url,
+        endpoint=llm_endpoint,
+        timeout_seconds=llm_timeout_seconds,
+    )
+    consumer = AnalysisConsumer(
+        rabbitmq_url=rabbitmq_url,
+        llm_client=llm_client,
+    )
     stop_event = asyncio.Event()
 
     loop = asyncio.get_running_loop()
@@ -46,7 +60,7 @@ async def run() -> None:
         except NotImplementedError:
             pass
 
-    logger.info("worker_starting")
+    logger.info("worker_starting", llm_service_url=llm_service_url)
     await consumer.start()
 
     try:
@@ -54,6 +68,7 @@ async def run() -> None:
     finally:
         logger.info("worker_shutting_down")
         await consumer.close()
+        llm_client.close()
 
 
 def main() -> None:
