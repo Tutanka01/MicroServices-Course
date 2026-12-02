@@ -125,7 +125,7 @@ func decode(t *testing.T, body []byte) map[string]any {
 // taskBody returns the text task fixture with the given run and attempt.
 func taskBody(t *testing.T, run, attempt int) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "domain", "testdata", "text_task.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", "campaign.generation.requested.json"))
 	require.NoError(t, err)
 	m := decode(t, raw)
 	m["run"], m["attempt"] = run, attempt
@@ -407,7 +407,7 @@ func TestDeadlineIsApplied(t *testing.T) {
 
 func TestNoHandlerForTaskType(t *testing.T) {
 	e := newEnv(t, "", succeed)
-	raw, err := os.ReadFile(filepath.Join("..", "domain", "testdata", "package_task.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", "campaign.package.requested.json"))
 	require.NoError(t, err)
 
 	out, ack := e.deliver(context.Background(), raw)

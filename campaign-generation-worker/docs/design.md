@@ -100,7 +100,7 @@ A failed result has `assets: []` and `error: {code, message, retryable, retriesE
 - The campaign-manager ignores unknown fields. We may add an optional `generation` object (model, tokens) in
   schema `1.x`, but never prompts or brief content (SAD §4.5).
 
-The JSON Schemas will live in `contracts/` and then move to `docs/api/messages/` (SAD 3.7).
+The JSON Schemas and examples live in `contracts/` (see `contracts/README.md`); they are meant to move to `docs/api/messages/` (SAD 3.7).
 
 ### 3.2 HTTP calls (internal network)
 

@@ -14,10 +14,10 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
 )
 
-// fixture returns a testdata message after applying edit to its JSON tree.
+// fixture returns a contract example (contracts/examples) after applying edit to its JSON tree.
 func fixture(t *testing.T, name string, edit func(msg, input map[string]any)) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", name))
 	require.NoError(t, err)
 	if edit == nil {
 		return raw
@@ -39,7 +39,7 @@ func requireCode(t *testing.T, err error, want domain.Code) *domain.TaskError {
 }
 
 func TestDecodeEnvelope(t *testing.T) {
-	e, err := domain.DecodeEnvelope(fixture(t, "text_task.json", nil))
+	e, err := domain.DecodeEnvelope(fixture(t, "campaign.generation.requested.json", nil))
 	require.NoError(t, err)
 	assert.Equal(t, domain.Envelope{
 		MessageID:     "msg_001",
@@ -61,10 +61,10 @@ func TestDecodeEnvelopeMalformed(t *testing.T) {
 		"not json":      []byte("not json"),
 		"json array":    []byte(`[1, 2]`),
 		"too large":     []byte(`{"pad":"` + strings.Repeat("a", domain.MaxBodyBytes) + `"}`),
-		"run as string": fixture(t, "text_task.json", func(m, _ map[string]any) { m["run"] = "1" }),
-		"no taskId":     fixture(t, "text_task.json", func(m, _ map[string]any) { delete(m, "taskId") }),
-		"bad companyId": fixture(t, "text_task.json", func(m, _ map[string]any) { m["companyId"] = "../other" }),
-		"long jobId":    fixture(t, "text_task.json", func(m, _ map[string]any) { m["jobId"] = strings.Repeat("j", 65) }),
+		"run as string": fixture(t, "campaign.generation.requested.json", func(m, _ map[string]any) { m["run"] = "1" }),
+		"no taskId":     fixture(t, "campaign.generation.requested.json", func(m, _ map[string]any) { delete(m, "taskId") }),
+		"bad companyId": fixture(t, "campaign.generation.requested.json", func(m, _ map[string]any) { m["companyId"] = "../other" }),
+		"long jobId":    fixture(t, "campaign.generation.requested.json", func(m, _ map[string]any) { m["jobId"] = strings.Repeat("j", 65) }),
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -75,7 +75,7 @@ func TestDecodeEnvelopeMalformed(t *testing.T) {
 }
 
 func TestDecodeTextTask(t *testing.T) {
-	task, err := domain.DecodeTextTask(fixture(t, "text_task.json", nil))
+	task, err := domain.DecodeTextTask(fixture(t, "campaign.generation.requested.json", nil))
 	require.NoError(t, err)
 	assert.Equal(t, "task_789_linkedin_post", task.TaskID)
 	assert.Equal(t, domain.ChannelLinkedIn, task.Input.Channel)
@@ -87,7 +87,7 @@ func TestDecodeTextTask(t *testing.T) {
 }
 
 func TestDecodeTextTaskAcceptsForwardCompatibleMessages(t *testing.T) {
-	body := fixture(t, "text_task.json", func(m, in map[string]any) {
+	body := fixture(t, "campaign.generation.requested.json", func(m, in map[string]any) {
 		m["schemaVersion"] = "1.2"
 		m["futureField"] = true
 		in["analysis"].(map[string]any)["newField"] = "x"
@@ -121,7 +121,7 @@ func TestDecodeTextTaskInvalid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := domain.DecodeTextTask(fixture(t, "text_task.json", tt.edit))
+			_, err := domain.DecodeTextTask(fixture(t, "campaign.generation.requested.json", tt.edit))
 			te := requireCode(t, err, tt.want)
 			assert.False(t, te.Retryable)
 		})
@@ -129,7 +129,7 @@ func TestDecodeTextTaskInvalid(t *testing.T) {
 }
 
 func TestDecodePackageTask(t *testing.T) {
-	task, err := domain.DecodePackageTask(fixture(t, "package_task.json", nil))
+	task, err := domain.DecodePackageTask(fixture(t, "campaign.package.requested.json", nil))
 	require.NoError(t, err)
 	assert.Equal(t, "Product Launch", task.Input.CampaignName)
 	require.Len(t, task.Input.Assets, 2)
@@ -183,7 +183,7 @@ func TestDecodePackageTaskInvalid(t *testing.T) {
 	}
 	for name, edit := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := domain.DecodePackageTask(fixture(t, "package_task.json", edit))
+			_, err := domain.DecodePackageTask(fixture(t, "campaign.package.requested.json", edit))
 			_ = requireCode(t, err, domain.CodeInvalidMessage)
 		})
 	}

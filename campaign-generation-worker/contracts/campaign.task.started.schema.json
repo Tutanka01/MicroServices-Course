@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task started (queue campaign.results)",
+  "description": "An attempt of the task started. Envelope only: no assets, no error. Published by the generation worker on campaign.results, at each attempt for started. messageId is deterministic (same taskId, run, attempt and messageType → same messageId), so a duplicate can be dropped. Unknown fields may be added in 1.x and must be ignored.",
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Unique ID of this message."
+    },
+    "messageType": {
+      "const": "campaign.task.started"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "1.0. Any 1.x is accepted."
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "campaignId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskType": {
+      "enum": [
+        "TEXT_GENERATION",
+        "PACKAGING"
+      ]
+    },
+    "run": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Run of the task, from 1. A user relaunch keeps the taskId, adds 1 to run and resets attempt to 1. Results echo it unchanged."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Attempt within the run, from 1 to 4 (BR7). The campaign manager sends 1; the worker increments it on each retry."
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "When the outcome was recorded, ISO 8601 UTC with milliseconds. A result published again after a crash is identical, occurredAt included."
+    }
+  },
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "taskType",
+    "run",
+    "attempt",
+    "correlationId",
+    "occurredAt"
+  ],
+  "additionalProperties": true,
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "assets"
+        ]
+      },
+      {
+        "required": [
+          "error"
+        ]
+      }
+    ]
+  }
+}

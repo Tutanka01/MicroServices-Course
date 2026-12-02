@@ -84,6 +84,7 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 
 ```
 cmd/generation-worker/   entrypoint (sub-commands: run, version, help)
+contracts/               JSON Schemas and examples of the RabbitMQ messages (shared with the other teams)
 docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
 internal/config/         environment configuration, validation, time model

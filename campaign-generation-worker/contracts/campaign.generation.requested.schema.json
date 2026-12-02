@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Text generation task (queue campaign.generation)",
+  "description": "One text asset to generate. Published by the campaign manager, consumed by the generation worker. Unknown fields are ignored.",
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Unique ID of this message."
+    },
+    "messageType": {
+      "const": "campaign.generation.requested"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "1.1 (adds run and input.analysis to SAD 1.0). Any 1.x is accepted."
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "campaignId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskType": {
+      "enum": [
+        "TEXT_GENERATION"
+      ]
+    },
+    "run": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Run of the task, from 1. A user relaunch keeps the taskId, adds 1 to run and resets attempt to 1. Results echo it unchanged."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Attempt within the run, from 1 to 4 (BR7). The campaign manager sends 1; the worker increments it on each retry."
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "briefFileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "description": "Kept for traceability; ignored by the worker."
+        },
+        "channel": {
+          "enum": [
+            "LINKEDIN",
+            "INSTAGRAM",
+            "TIKTOK",
+            "WEB"
+          ]
+        },
+        "assetKind": {
+          "enum": [
+            "POST",
+            "ARTICLE",
+            "CAPTION",
+            "HASHTAGS",
+            "VIDEO_SCRIPT",
+            "BLOG_ARTICLE",
+            "META_DESCRIPTION"
+          ],
+          "description": "Must be in the catalogue of the channel (see allOf)."
+        },
+        "brandProfileVersion": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "guidelineVersion": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "analysis": {
+          "type": "object",
+          "description": "Brief analysis (output.summary of the BRIEF_ANALYSIS result), copied by the campaign manager, frozen at job creation.",
+          "properties": {
+            "sourceLanguage": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "objectives": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "targetAudience": {
+              "type": "string"
+            },
+            "keyMessages": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "productFacts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tone": {
+              "type": "string"
+            },
+            "callToAction": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "keyMessages"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "channel",
+        "assetKind",
+        "brandProfileVersion",
+        "guidelineVersion",
+        "analysis"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "channel": {
+                "const": "LINKEDIN"
+              }
+            },
+            "required": [
+              "channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assetKind": {
+                "enum": [
+                  "POST",
+                  "ARTICLE"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "channel": {
+                "const": "INSTAGRAM"
+              }
+            },
+            "required": [
+              "channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assetKind": {
+                "enum": [
+                  "CAPTION",
+                  "HASHTAGS"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "channel": {
+                "const": "TIKTOK"
+              }
+            },
+            "required": [
+              "channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assetKind": {
+                "enum": [
+                  "VIDEO_SCRIPT",
+                  "CAPTION"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "channel": {
+                "const": "WEB"
+              }
+            },
+            "required": [
+              "channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assetKind": {
+                "enum": [
+                  "BLOG_ARTICLE",
+                  "META_DESCRIPTION"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "taskType",
+    "run",
+    "attempt",
+    "correlationId",
+    "input"
+  ],
+  "additionalProperties": true
+}
