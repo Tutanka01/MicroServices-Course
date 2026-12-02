@@ -88,6 +88,8 @@ internal/buildinfo/      version metadata injected at build time
 internal/config/         environment configuration, validation, time model
 internal/domain/         task and result messages, validation, asset catalogue, error codes, generation inputs
 internal/llm/            provider interface, simulator, prompt, output checks and repair, Markdown rendering
+internal/store/          SQLite task log shared by the replicas (idempotency, retention)
+internal/task/           processing protocol: record → publish (confirmed) → ack, replays, retries, poison messages
 internal/observability/  structured logging (later: metrics, health)
 ```
 
