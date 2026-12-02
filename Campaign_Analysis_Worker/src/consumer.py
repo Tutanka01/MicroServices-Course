@@ -35,6 +35,7 @@ from src.queue_config import (
     RETRY_HEADER_NAME,
     get_retry_delay_for_attempt,
 )
+from src.result_builder import build_task_succeeded_event
 
 logger = structlog.get_logger(__name__)
 
@@ -101,8 +102,6 @@ class AnalysisConsumer:
         run_id: str | None,
     ) -> None:
         """Publish a `campaign.task.started` event to `campaign.results` (Agreement D5)."""
-        assert self._channel is not None
-
         event: dict[str, Any] = {
             "messageId": f"msg_{uuid.uuid4().hex}",
             "messageType": "campaign.task.started",
@@ -129,6 +128,36 @@ class AnalysisConsumer:
             run=run_id,
             target_queue=RESULTS_QUEUE,
         )
+
+    async def publish_task_succeeded(
+        self,
+        payload: dict[str, Any],
+        attempt: int,
+        run_id: str | None,
+        analysis_file_id: str,
+        analysis_result: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Publish `campaign.task.succeeded` with `analysisFileId` and compact `summary`."""
+        event = build_task_succeeded_event(
+            payload=payload,
+            attempt=attempt,
+            run_id=run_id,
+            analysis_file_id=analysis_file_id,
+            analysis_result=analysis_result,
+        )
+
+        await self._publish_to_results(event=event, correlation_id=payload.get("correlationId"))
+
+        logger.info(
+            "task_succeeded_published",
+            job_id=event["jobId"],
+            task_id=event["taskId"],
+            attempt=attempt,
+            run=run_id,
+            analysis_file_id=analysis_file_id,
+            target_queue=RESULTS_QUEUE,
+        )
+        return event
 
     async def publish_task_failed(
         self,
@@ -213,24 +242,26 @@ class AnalysisConsumer:
             # Agreement D5: announce work start immediately before heavy processing
             await self.publish_task_started(payload=payload, attempt=attempt, run_id=run_id)
 
-            # Commit 4: call the simulated LLM API through the circuit breaker
+            # Call the simulated LLM API through the circuit breaker
             analysis_result = await self._process_brief(
                 payload=payload,
                 attempt=attempt,
                 run_id=run_id,
             )
 
-            # Commit 5: persist the full analysis JSON in the File Service
+            # Persist the full analysis JSON in the File Service
             analysis_file_id = await self._file_service_client.store_analysis(
                 payload=payload,
                 analysis_result=analysis_result,
             )
 
-            # Placeholder log until Commit 6 publishes `campaign.task.succeeded` with summary
-            log.info(
-                "analysis_file_stored",
+            # Publish final `campaign.task.succeeded` event with `analysisFileId` and compact summary
+            await self.publish_task_succeeded(
+                payload=payload,
+                attempt=attempt,
+                run_id=run_id,
                 analysis_file_id=analysis_file_id,
-                result_keys=list(analysis_result.keys()),
+                analysis_result=analysis_result,
             )
 
             await message.ack()
