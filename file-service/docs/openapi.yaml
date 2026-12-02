@@ -1,0 +1,1478 @@
+openapi: 3.1.0
+
+info:
+  title: Brightfield File Service
+  version: 0.2.0
+  summary: Stores, streams and deletes the files of every Brightfield company (IFiles).
+  description: |
+    The File Service is the only component that touches the object storage (SAD ADR-06).
+    Design notes: `docs/design.md`. Source of truth: `file-service/implementation.md`.
+
+    ## Conventions
+    - JSON bodies use camelCase. Times are RFC 3339 UTC (`2026-12-02T10:15:00Z`).
+    - Every response carries `X-Correlation-ID`: the request value when it matches
+      `^[A-Za-z0-9._:-]{1,128}$`, otherwise a new UUID. This accepts every ID the
+      campaign-manager produces (its own rule is `[A-Za-z0-9_-]{1,64}`).
+    - Every error uses one envelope: `{"error": {"code", "message"}, "correlationId"}`.
+      `error.code` is stable and machine-readable; `error.message` is user-safe and may change.
+      Unknown routes answer `404 RESOURCE_NOT_FOUND` and wrong methods
+      `405 METHOD_NOT_ALLOWED` in the same envelope. Exceptions: `HEAD` errors have no body,
+      and three answers are produced by Go's `net/http` with a plain-text body and no
+      `X-Correlation-ID`: `416` (bad `Range`), `431` (headers over 16 KiB) and the `400` of a
+      request that is not valid HTTP.
+    - A download that fails after its first bytes is aborted (broken connection), never
+      ended as a short but valid body.
+    - External IDs (`companyId`, `campaignId`, `taskId`, `userId`) must match
+      `^[A-Za-z0-9_-]{1,64}$`. File IDs match `^file_[a-z2-7]{26}$` (128 random bits).
+      A malformed ID is a `400 VALIDATION_ERROR`.
+    - Tenant isolation: a file of another company, a file that is not `AVAILABLE` yet
+      (upload in progress) and a deleted file all answer `404 RESOURCE_NOT_FOUND`, never `403`.
+
+    ## Two families of routes (tags)
+    - `internal`: `/internal/v1/*`, `/health/*`, `/metrics`. Reachable only on the backend
+      Docker network (`http://file-service:8080`); Traefik never routes them.
+    - `public`: `/api/v1/files/*`, routed by Traefik (`PathPrefix(/api/v1/files)`), called by
+      the browser.
+
+    ## Why internal routes have no authentication (decision D12, accepted risk)
+    In the MVP the whole team trusts the backend network: internal callers are services, and they
+    pass `companyId` explicitly, taken from a trusted source (the user JWT they validated, or the
+    task message). Compensations: Traefik routes only `/api/v1/files`, and every `/internal/*`
+    request that carries `X-Forwarded-For` or `X-Forwarded-Host` (headers set by Traefik) is
+    answered `404 RESOURCE_NOT_FOUND`, so a routing mistake cannot expose these routes. An
+    `Authorization` header sent to an internal route is ignored. Production fix: mTLS or a
+    service token.
+  license:
+    name: GNU Affero General Public License v3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+
+servers:
+  - url: http://file-service:8080
+    description: Backend Docker network (internal routes, health, metrics; public routes too).
+  - url: /
+    description: Through the Traefik gateway, same origin as the frontend (public routes only).
+
+tags:
+  - name: internal
+    description: Service-to-service routes on the backend network. No authentication (D12).
+  - name: public
+    description: Browser routes through Traefik. User JWT (RS256) or personal download token.
+
+paths:
+  /internal/v1/files:
+    post:
+      tags: [internal]
+      operationId: storeFile
+      summary: Store a file (storeObject)
+      description: |
+        Streams the raw request body into the object storage (decision D3: **raw body, not
+        multipart**; metadata in the query string). The file becomes visible (`AVAILABLE`) only
+        once every byte is stored and checked.
+
+        Checks, in order: query parameters and labels of the kind → `Content-Type` allowed for
+        the kind → `Content-Length` present and within the limit of the kind → idempotency
+        lookup → first bytes match the content type → actual size and optional SHA-256.
+
+        **Labels required by kind** (any other label is refused with `400`):
+        | kind | `campaignId` | `taskId` + `run` | max size | allowed `Content-Type` |
+        |---|---|---|---|---|
+        | `brief` | required | forbidden | 20 MiB | pdf, docx, pptx, `text/plain`, `text/markdown` |
+        | `asset` | required | required | 100 MiB | `text/markdown`, `image/png`, `image/jpeg`, `image/webp`, `video/mp4` |
+        | `package` | required | required | 200 MiB | `application/zip` |
+        | `logo` | forbidden | forbidden | 2 MiB | `image/png`, `image/jpeg` |
+
+        `logo` is normally uploaded by the browser through `POST /api/v1/files/logos`.
+
+        **Idempotency (decision D6)**: when `taskId` is given, the key is
+        `(companyId, taskId, run, kind)` among live (`PENDING` or `AVAILABLE`) files.
+        - Key already `AVAILABLE` → `200` with the **same `fileId`**; the body is not read.
+        - Key currently `PENDING` (upload in progress elsewhere) → `409 CONFLICT`, retry later.
+          A `PENDING` row older than `FS_PENDING_TIMEOUT` (crashed uploader) is taken over.
+        - Key deleted (compensation) → a new upload creates a new file.
+        Uploads without `taskId` (`brief`, `logo`) are never deduplicated.
+      parameters:
+        - $ref: '#/components/parameters/CompanyIdQuery'
+        - $ref: '#/components/parameters/KindQuery'
+        - $ref: '#/components/parameters/CampaignIdQueryOptional'
+        - $ref: '#/components/parameters/TaskIdQueryOptional'
+        - $ref: '#/components/parameters/RunQueryOptional'
+        - $ref: '#/components/parameters/FilenameQuery'
+        - $ref: '#/components/parameters/ContentLengthHeader'
+        - $ref: '#/components/parameters/ContentSha256Header'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        $ref: '#/components/requestBodies/InternalUpload'
+      responses:
+        '200':
+          description: Idempotent replay. A file with the same `(companyId, taskId, run, kind)` already exists; its metadata is returned and the body was ignored.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredFile'
+              examples:
+                asset:
+                  $ref: '#/components/examples/StoredAsset'
+        '201':
+          description: File stored and `AVAILABLE`.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredFile'
+              examples:
+                asset:
+                  $ref: '#/components/examples/StoredAsset'
+                brief:
+                  $ref: '#/components/examples/StoredBrief'
+        '400':
+          $ref: '#/components/responses/UploadBadRequest'
+        '404':
+          $ref: '#/components/responses/InternalForwardedNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '411':
+          $ref: '#/components/responses/LengthRequired'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedFileType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+    delete:
+      tags: [internal]
+      operationId: deleteFiles
+      summary: Delete the files of a task or a campaign (deleteObjects)
+      description: |
+        Give `companyId` and **exactly one** of `taskId` or `campaignId`.
+        - `taskId` (+ optional `run`): compensation of a failed task (SAD Figure 8), reason
+          `COMPENSATION`. Sending `run` is **recommended**: without it, every run of the task
+          is deleted, including a later successful one. `run` without `taskId` is refused.
+        - `campaignId`: every file of the campaign (brief included), reason `CAMPAIGN`.
+
+        Matching `PENDING` and `AVAILABLE` files become `DELETING` and stop being visible at
+        once; objects are removed in the same request when possible, otherwise by the janitor.
+        Idempotent: a second call returns `{"deleted": 0}`. Unknown IDs also return `0`, never `404`.
+      parameters:
+        - $ref: '#/components/parameters/CompanyIdQuery'
+        - $ref: '#/components/parameters/TaskIdQueryOptional'
+        - $ref: '#/components/parameters/RunQueryOptional'
+        - $ref: '#/components/parameters/CampaignIdQueryOptional'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Files marked for deletion.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedCount'
+              examples:
+                compensation:
+                  summary: Two files of task run 1 deleted
+                  value: { deleted: 2 }
+                replay:
+                  summary: Second identical call
+                  value: { deleted: 0 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/InternalForwardedNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+  /internal/v1/files/{fileId}:
+    get:
+      tags: [internal]
+      operationId: getFileReference
+      summary: Read the metadata of a file (getFileReference)
+      description: |
+        Returns the metadata of an `AVAILABLE` file of `companyId`. Used by auth-company to
+        check a `logoFileId` (it must also check `kind == "logo"`) and by any worker.
+      parameters:
+        - $ref: '#/components/parameters/FileIdPath'
+        - $ref: '#/components/parameters/CompanyIdQuery'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: File metadata. Labels (`campaignId`, `taskId`, `run`) and `filename` are absent when not set.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileMetadata'
+              examples:
+                asset:
+                  $ref: '#/components/examples/AssetMetadata'
+                logo:
+                  $ref: '#/components/examples/LogoMetadata'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+  /internal/v1/files/{fileId}/content:
+    get:
+      tags: [internal]
+      operationId: getFileContent
+      summary: Stream the bytes of a file
+      description: |
+        Streams an `AVAILABLE` file of `companyId`. Callers should check that `X-Company-Id`
+        (and `X-Campaign-Id`, `X-Task-Id` when they know them) match what they expect.
+        Supports `Range`, `HEAD` and conditional requests (`If-None-Match`, `If-Modified-Since`)
+        through Go's `http.ServeContent`.
+      parameters:
+        - $ref: '#/components/parameters/FileIdPath'
+        - $ref: '#/components/parameters/CompanyIdQuery'
+        - $ref: '#/components/parameters/RangeHeader'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: The whole file.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+            Content-Type:
+              $ref: '#/components/headers/StoredContentType'
+            Content-Length:
+              $ref: '#/components/headers/ContentLength'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Last-Modified:
+              $ref: '#/components/headers/LastModified'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+            X-Company-Id:
+              $ref: '#/components/headers/XCompanyId'
+            X-Campaign-Id:
+              $ref: '#/components/headers/XCampaignId'
+            X-Task-Id:
+              $ref: '#/components/headers/XTaskId'
+            X-Content-SHA256:
+              $ref: '#/components/headers/XContentSha256'
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/Binary'
+        '206':
+          $ref: '#/components/responses/InternalPartialContent'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+  /internal/v1/files/{fileId}/download-links:
+    post:
+      tags: [internal]
+      operationId: createDownloadLink
+      summary: Create a personal download link (createDownloadLink)
+      description: |
+        Called by the campaign-manager while it handles `GET /api/v1/campaigns/{id}/package`,
+        with the `companyId` and `userId` of **the caller's JWT**. Returns a **relative** URL
+        (same origin as the frontend, behind Traefik) carrying a download token valid
+        `FS_DOWNLOAD_LINK_TTL` (15 min), bound to this file, this company and this user.
+        The token is opaque to every other service. JSON body limited to 16 KiB.
+      parameters:
+        - $ref: '#/components/parameters/FileIdPath'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadLinkRequest'
+            examples:
+              package:
+                summary: Link for the user who opened the status page
+                value:
+                  companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+                  userId: 3f1c2a9e-7b4d-4e2a-9c1f-5d8e6b7a1c20
+      responses:
+        '201':
+          description: Link created.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadLink'
+              examples:
+                package:
+                  summary: Personal link to a campaign package
+                  value:
+                    url: /api/v1/files/file_k3j5mfrggzdfmztwq2lknnwg23/download?token=eyJhbGci...
+                    expiresAt: '2026-12-02T10:30:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+  /internal/v1/companies/{companyId}/files:
+    delete:
+      tags: [internal]
+      operationId: deleteCompanyFiles
+      summary: Delete every file of a closed company (BR8)
+      description: |
+        Called by auth-company when a company account is closed. Every live file of the company
+        (logos included) becomes `DELETING` (reason `COMPANY_CLOSED`) and stops being visible
+        at once; the janitor removes the objects. Idempotent: a second call returns
+        `{"deleted": 0}`.
+      parameters:
+        - $ref: '#/components/parameters/CompanyIdPath'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '202':
+          description: Files marked for deletion; objects are removed asynchronously.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedCount'
+              examples:
+                closed:
+                  summary: Company with 37 files
+                  value: { deleted: 37 }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/InternalForwardedNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security: []
+
+  /api/v1/files/{fileId}/download:
+    get:
+      tags: [public]
+      operationId: downloadFile
+      summary: Download a file (FR12)
+      description: |
+        Two ways to authenticate, checked in this order:
+        1. `?token=<download token>` from a link created by `createDownloadLink`. When the
+           parameter is present it is the only credential used: signature, audience, expiry and
+           file binding are checked; `companyId` and `userId` come from the token.
+        2. `Authorization: Bearer <user JWT>` (RS256, `JWT_CONTRACT.md`). Role `marketing_user`
+           only (`platform_admin` → `403`); `companyId` comes from the token only.
+
+        Any token problem (missing, expired, forged, wrong audience, token of another file)
+        gives the same `401 INVALID_TOKEN`. Then the file must be `AVAILABLE` and belong to that
+        company, otherwise `404`. The response is always an attachment, never rendered inline.
+        Supports `Range` and conditional requests.
+      parameters:
+        - $ref: '#/components/parameters/FileIdPath'
+        - $ref: '#/components/parameters/DownloadTokenQuery'
+        - $ref: '#/components/parameters/RangeHeader'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/DownloadOk'
+        '206':
+          $ref: '#/components/responses/DownloadPartialContent'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/InsufficientRole'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security:
+        - downloadToken: []
+        - userJwt: []
+    head:
+      tags: [public]
+      operationId: headDownloadFile
+      summary: Headers of a download (FR12)
+      description: Same checks and headers as `GET`, without a body.
+      parameters:
+        - $ref: '#/components/parameters/FileIdPath'
+        - $ref: '#/components/parameters/DownloadTokenQuery'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Same headers as the `GET` response, no body.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+            Content-Type:
+              $ref: '#/components/headers/StoredContentType'
+            Content-Length:
+              $ref: '#/components/headers/ContentLength'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+        '400':
+          description: Malformed `fileId` (`VALIDATION_ERROR`), no body.
+        '401':
+          description: Invalid or missing token (`INVALID_TOKEN`), no body.
+        '403':
+          description: '`platform_admin` (`INSUFFICIENT_ROLE`), no body.'
+        '404':
+          description: Unknown file, file of another company or not `AVAILABLE` (`RESOURCE_NOT_FOUND`), no body.
+        '503':
+          description: Storage or database unavailable (`SERVICE_UNAVAILABLE`), no body.
+      security:
+        - downloadToken: []
+        - userJwt: []
+
+  /api/v1/files/logos:
+    post:
+      tags: [public]
+      operationId: uploadLogo
+      summary: Upload a company logo (decision D11)
+      description: |
+        The browser sends the image as the **raw request body** (not multipart), for example
+        `fetch(url, {method: "POST", headers: {"Content-Type": file.type, Authorization: …}, body: file})`.
+        Role `marketing_user` only; `companyId` comes from the JWT. PNG or JPEG only (no SVG),
+        2 MiB max. Not deduplicated: each call creates a new file. Logos are kept until the
+        company is closed (no 30-day retention).
+
+        Next step for the frontend: `PUT /api/v1/company/profile` (auth-company) with the
+        returned `fileId` as `logoFileId`.
+      parameters:
+        - $ref: '#/components/parameters/FilenameQuery'
+        - $ref: '#/components/parameters/ContentLengthHeader'
+        - $ref: '#/components/parameters/ContentSha256Header'
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        description: The raw image bytes.
+        content:
+          image/png:
+            schema:
+              $ref: '#/components/schemas/Binary'
+          image/jpeg:
+            schema:
+              $ref: '#/components/schemas/Binary'
+      responses:
+        '201':
+          description: Logo stored and `AVAILABLE`.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredFile'
+              examples:
+                logo:
+                  $ref: '#/components/examples/StoredLogo'
+        '400':
+          $ref: '#/components/responses/UploadBadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/InsufficientRole'
+        '411':
+          $ref: '#/components/responses/LengthRequired'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedFileType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      security:
+        - userJwt: []
+
+  /health/live:
+    get:
+      tags: [internal]
+      operationId: healthLive
+      summary: Liveness probe
+      description: '`200` as long as the process runs. No dependency is checked. The Docker `HEALTHCHECK` uses `/health/ready`.'
+      responses:
+        '200':
+          description: The process is alive.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                ok:
+                  value: { status: ok }
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security: []
+
+  /health/ready:
+    get:
+      tags: [internal]
+      operationId: healthReady
+      summary: Readiness probe
+      description: |
+        `200` when SQLite is writable (`BEGIN IMMEDIATE; ROLLBACK`) and the MinIO bucket
+        exists (2 s timeout). `503` otherwise, and during graceful shutdown. Used by the
+        `healthcheck` sub-command of the binary (the distroless image has no curl).
+      responses:
+        '200':
+          description: Ready to serve traffic.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                ok:
+                  value: { status: ok }
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          description: A dependency is down or the service is shutting down.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unavailable:
+                  $ref: '#/components/examples/ErrServiceUnavailable'
+      security: []
+
+  /metrics:
+    get:
+      tags: [internal]
+      operationId: metrics
+      summary: Prometheus metrics
+      description: |
+        Prometheus text format. Metrics prefixed `fs_` (HTTP, bytes, deletions, storage errors,
+        security events, janitor). Never labelled by `companyId` or `fileId`.
+      responses:
+        '200':
+          description: Metrics in the Prometheus exposition format.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/XCorrelationId'
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                sample:
+                  value: |
+                    # HELP fs_http_requests_total HTTP requests by route, method and status.
+                    # TYPE fs_http_requests_total counter
+                    fs_http_requests_total{method="POST",route="/internal/v1/files",status="201"} 42
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security: []
+
+components:
+  securitySchemes:
+    userJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        User JWT issued by auth-company (`JWT_CONTRACT.md`): RS256 only, `kid=auth-key-1`,
+        `iss=brightfield-auth`, `aud=brightfield-api`, required claims
+        `exp iat iss aud userId companyId role`. Any token problem → `401 INVALID_TOKEN`;
+        role `platform_admin` → `403 INSUFFICIENT_ROLE`.
+    downloadToken:
+      type: apiKey
+      in: query
+      name: token
+      description: |
+        Personal download token from `createDownloadLink`, passed in the URL because a browser
+        link cannot send an `Authorization` header. HS256 JWT signed and verified **only** by
+        the File Service (`iss=file-service`, `aud=brightfield-file-download`), bound to one
+        file, one company and one user, valid 15 minutes. A user JWT is never accepted here,
+        and a download token is never accepted as a user JWT.
+
+  parameters:
+    CompanyIdQuery:
+      name: companyId
+      in: query
+      required: true
+      description: Company that owns the file. Internal callers take it from a trusted source (validated user JWT or task message).
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+    CompanyIdPath:
+      name: companyId
+      in: path
+      required: true
+      description: Company whose files are deleted.
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+    FileIdPath:
+      name: fileId
+      in: path
+      required: true
+      description: File identifier returned by an upload.
+      schema:
+        $ref: '#/components/schemas/FileId'
+      example: file_k3j5mfrggzdfmztwq2lknnwg23
+    KindQuery:
+      name: kind
+      in: query
+      required: true
+      description: File category (not the asset kind `POST`, `CAPTION`… of the RabbitMQ results).
+      schema:
+        $ref: '#/components/schemas/Kind'
+      example: asset
+    CampaignIdQueryOptional:
+      name: campaignId
+      in: query
+      required: false
+      description: |
+        Upload: required for `brief`, `asset`, `package`; forbidden for `logo`.
+        Delete: deletes every file of the campaign (exclusive with `taskId`).
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: cmp_5b1e0c9a2f4d4e8b9a7c3d2e1f0a9b8c
+    TaskIdQueryOptional:
+      name: taskId
+      in: query
+      required: false
+      description: |
+        Upload: required for `asset` and `package` (idempotency key), forbidden otherwise.
+        Delete: deletes the files of this task (exclusive with `campaignId`).
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: task_789_linkedin_post
+    RunQueryOptional:
+      name: run
+      in: query
+      required: false
+      description: |
+        Run of the task (CM-D3), integer ≥ 1. Upload: required with `taskId`. Delete: optional,
+        only with `taskId`, recommended for compensation.
+      schema:
+        type: integer
+        minimum: 1
+      example: 1
+    FilenameQuery:
+      name: filename
+      in: query
+      required: false
+      description: |
+        Original file name, display only (`Content-Disposition` of the download). Sanitised:
+        last path element only, control characters and `"` replaced by `_`, spaces and dots
+        trimmed, cut to 255 bytes. Never used in a storage path. When absent or empty after
+        sanitising, the download uses the `fileId` as the name.
+      schema:
+        type: string
+      example: post.md
+    ContentLengthHeader:
+      name: Content-Length
+      in: header
+      required: true
+      description: Exact body size in bytes. Missing (chunked upload) → `411`; above the limit of the kind → `413` before any byte is read; `0` → `400` (empty file).
+      schema:
+        type: integer
+        minimum: 1
+      example: 1834
+    ContentSha256Header:
+      name: X-Content-SHA256
+      in: header
+      required: false
+      description: Optional SHA-256 of the body, 64 hex characters (case-insensitive). If given and different from the received bytes → `400 CHECKSUM_MISMATCH` and nothing is stored. Recommended.
+      schema:
+        $ref: '#/components/schemas/Sha256'
+      example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    CorrelationIdHeader:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Correlation ID to propagate (e.g. the job's `correlationId`). A missing or malformed value is replaced by a new UUID; it is echoed in the response either way.
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+      example: c0a8-41f2-job_789
+    RangeHeader:
+      name: Range
+      in: header
+      required: false
+      description: Standard HTTP byte range (RFC 9110), e.g. `bytes=0-1023`.
+      schema:
+        type: string
+      example: bytes=0-1023
+    DownloadTokenQuery:
+      name: token
+      in: query
+      required: false
+      description: Download token from `createDownloadLink`. When present, it is the only credential checked. Never logged.
+      schema:
+        type: string
+      example: eyJhbGci...
+
+  requestBodies:
+    InternalUpload:
+      required: true
+      description: |
+        The raw file bytes (decision D3). The `Content-Type` header must be one of the types
+        below **and** allowed for the `kind` (table in the operation description). Parameters
+        such as `; charset=utf-8` are ignored. Aliases accepted and stored under the canonical
+        type: `text/x-markdown` → `text/markdown`, `image/jpg` and `image/pjpeg` → `image/jpeg`,
+        `application/x-zip-compressed` → `application/zip`. A missing or malformed
+        `Content-Type` → `400`. The first bytes must match the type (magic numbers, or valid
+        UTF-8 without NUL for text) → else `415`.
+      content:
+        application/pdf:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        application/vnd.openxmlformats-officedocument.presentationml.presentation:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        text/markdown:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        image/png:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        image/jpeg:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        image/webp:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        video/mp4:
+          schema:
+            $ref: '#/components/schemas/Binary'
+        application/zip:
+          schema:
+            $ref: '#/components/schemas/Binary'
+
+  headers:
+    XCorrelationId:
+      description: Correlation ID of the request (copied or generated). Present on every response.
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+      example: c0a8-41f2-job_789
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
+        const: 5
+      example: 5
+    StoredContentType:
+      description: The content type stored at upload (canonical form).
+      schema:
+        type: string
+      example: text/markdown
+    ContentLength:
+      description: Size of the body in bytes.
+      schema:
+        type: integer
+        minimum: 0
+      example: 1834
+    ContentRange:
+      description: Range returned in a `206` response.
+      schema:
+        type: string
+      example: bytes 0-1023/1834
+    ETag:
+      description: Strong ETag = quoted SHA-256 hex of the whole file.
+      schema:
+        type: string
+      example: '"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"'
+    LastModified:
+      description: Time the file became `AVAILABLE`.
+      schema:
+        type: string
+      example: Wed, 02 Dec 2026 10:15:00 GMT
+    AcceptRanges:
+      description: Byte ranges are supported.
+      schema:
+        type: string
+        const: bytes
+      example: bytes
+    XCompanyId:
+      description: Owner company of the file. Callers should compare it with the expected company (tenant check).
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+    XCampaignId:
+      description: Campaign label of the file. Absent for logos.
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: cmp_5b1e0c9a2f4d4e8b9a7c3d2e1f0a9b8c
+    XTaskId:
+      description: Task label of the file. Absent for briefs and logos.
+      schema:
+        $ref: '#/components/schemas/ExternalId'
+      example: task_789_linkedin_post
+    XContentSha256:
+      description: SHA-256 (lowercase hex) of the whole file, computed at upload.
+      schema:
+        $ref: '#/components/schemas/Sha256'
+      example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    ContentDisposition:
+      description: Always `attachment`, with an ASCII fallback name and the exact UTF-8 name (RFC 6266 / RFC 5987). Falls back to the `fileId` when no filename was given.
+      schema:
+        type: string
+      example: attachment; filename="package_cmp_123.zip"; filename*=UTF-8''package_cmp_123.zip
+    XContentTypeOptions:
+      description: Stops the browser from guessing another content type.
+      schema:
+        type: string
+        const: nosniff
+      example: nosniff
+    CacheControl:
+      description: Personal content, never cached.
+      schema:
+        type: string
+        const: private, no-store
+      example: private, no-store
+    ContentSecurityPolicy:
+      description: A file opened by mistake in the browser cannot run scripts or load anything.
+      schema:
+        type: string
+        const: sandbox; default-src 'none'
+      example: sandbox; default-src 'none'
+    ReferrerPolicy:
+      description: The token is in the URL, so it must never leak in a `Referer` header.
+      schema:
+        type: string
+        const: no-referrer
+      example: no-referrer
+    WWWAuthenticate:
+      description: Authentication scheme expected (same as the campaign-manager).
+      schema:
+        type: string
+        const: Bearer
+      example: Bearer
+
+  responses:
+    InternalPartialContent:
+      description: The requested byte range.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Content-Type:
+          $ref: '#/components/headers/StoredContentType'
+        Content-Length:
+          $ref: '#/components/headers/ContentLength'
+        Content-Range:
+          $ref: '#/components/headers/ContentRange'
+        ETag:
+          $ref: '#/components/headers/ETag'
+        X-Company-Id:
+          $ref: '#/components/headers/XCompanyId'
+        X-Campaign-Id:
+          $ref: '#/components/headers/XCampaignId'
+        X-Task-Id:
+          $ref: '#/components/headers/XTaskId'
+        X-Content-SHA256:
+          $ref: '#/components/headers/XContentSha256'
+      content:
+        '*/*':
+          schema:
+            $ref: '#/components/schemas/Binary'
+    DownloadOk:
+      description: The whole file, as an attachment.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Content-Type:
+          $ref: '#/components/headers/StoredContentType'
+        Content-Length:
+          $ref: '#/components/headers/ContentLength'
+        Content-Disposition:
+          $ref: '#/components/headers/ContentDisposition'
+        ETag:
+          $ref: '#/components/headers/ETag'
+        Last-Modified:
+          $ref: '#/components/headers/LastModified'
+        Accept-Ranges:
+          $ref: '#/components/headers/AcceptRanges'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/XContentTypeOptions'
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        Content-Security-Policy:
+          $ref: '#/components/headers/ContentSecurityPolicy'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicy'
+      content:
+        '*/*':
+          schema:
+            $ref: '#/components/schemas/Binary'
+    DownloadPartialContent:
+      description: The requested byte range, as an attachment.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Content-Type:
+          $ref: '#/components/headers/StoredContentType'
+        Content-Length:
+          $ref: '#/components/headers/ContentLength'
+        Content-Range:
+          $ref: '#/components/headers/ContentRange'
+        Content-Disposition:
+          $ref: '#/components/headers/ContentDisposition'
+        ETag:
+          $ref: '#/components/headers/ETag'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/XContentTypeOptions'
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        Content-Security-Policy:
+          $ref: '#/components/headers/ContentSecurityPolicy'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicy'
+      content:
+        '*/*':
+          schema:
+            $ref: '#/components/schemas/Binary'
+    ValidationError:
+      description: Missing or invalid parameter (`VALIDATION_ERROR`).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid:
+              $ref: '#/components/examples/ErrValidation'
+            badId:
+              $ref: '#/components/examples/ErrValidationCompanyId'
+    UploadBadRequest:
+      description: Invalid parameter or labels (`VALIDATION_ERROR`), empty file, or `X-Content-SHA256` different from the received bytes (`CHECKSUM_MISMATCH`, nothing stored).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missingLabels:
+              $ref: '#/components/examples/ErrValidationLabels'
+            unknownKind:
+              $ref: '#/components/examples/ErrValidationKind'
+            emptyFile:
+              $ref: '#/components/examples/ErrValidationEmpty'
+            missingContentType:
+              $ref: '#/components/examples/ErrValidationContentType'
+            checksum:
+              $ref: '#/components/examples/ErrChecksumMismatch'
+    InvalidToken:
+      description: Missing, expired or forged JWT or download token (`INVALID_TOKEN`). Same answer for every reason; the reason is only logged.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticate'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalidToken:
+              $ref: '#/components/examples/ErrInvalidToken'
+    InsufficientRole:
+      description: Valid JWT but role `platform_admin` (BR9) (`INSUFFICIENT_ROLE`).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            admin:
+              $ref: '#/components/examples/ErrInsufficientRole'
+    NotFound:
+      description: Unknown file, file of another company, or file not `AVAILABLE` (`RESOURCE_NOT_FOUND`). On internal routes, also any request carrying `X-Forwarded-For` or `X-Forwarded-Host` (D12).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            notFound:
+              $ref: '#/components/examples/ErrNotFound'
+    InternalForwardedNotFound:
+      description: Request carries `X-Forwarded-For` or `X-Forwarded-Host`, i.e. it came through Traefik (`RESOURCE_NOT_FOUND`, D12).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            forwarded:
+              $ref: '#/components/examples/ErrNotFound'
+    Conflict:
+      description: An upload with the same `(companyId, taskId, run, kind)` is in progress (`CONFLICT`). Retryable with backoff; nothing was stored.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            inProgress:
+              $ref: '#/components/examples/ErrConflict'
+    LengthRequired:
+      description: Upload without `Content-Length` (`LENGTH_REQUIRED`).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            lengthRequired:
+              $ref: '#/components/examples/ErrLengthRequired'
+    FileTooLarge:
+      description: '`Content-Length` or actual body above the limit of the kind (`FILE_TOO_LARGE`).'
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            tooLarge:
+              $ref: '#/components/examples/ErrFileTooLarge'
+    UnsupportedFileType:
+      description: Content type not allowed for the kind, or first bytes not matching it (`UNSUPPORTED_FILE_TYPE`).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            typeNotAllowed:
+              $ref: '#/components/examples/ErrUnsupportedType'
+            contentMismatch:
+              $ref: '#/components/examples/ErrContentMismatch'
+    RangeNotSatisfiable:
+      description: The `Range` is outside the file. Produced by Go's `http.ServeContent`, so the body is plain text, not the JSON envelope.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Content-Range:
+          description: Size of the whole file.
+          schema:
+            type: string
+          example: bytes */1834
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            invalidRange:
+              value: invalid range
+    MethodNotAllowed:
+      description: Method not registered for this path (`METHOD_NOT_ALLOWED`). Same JSON envelope as every other error.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Allow:
+          description: Allowed methods.
+          schema:
+            type: string
+          example: GET, HEAD
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            notAllowed:
+              value:
+                error:
+                  code: METHOD_NOT_ALLOWED
+                  message: Method not allowed on this resource.
+                correlationId: c0a8-41f2-job_789
+    InternalError:
+      description: Unexpected error, recovered panic included (`INTERNAL_ERROR`). The message is generic.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            internal:
+              $ref: '#/components/examples/ErrInternal'
+    ServiceUnavailable:
+      description: MinIO or SQLite unavailable (`SERVICE_UNAVAILABLE`). Retryable after `Retry-After` seconds; nothing was stored.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/XCorrelationId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unavailable:
+              $ref: '#/components/examples/ErrServiceUnavailable'
+
+  schemas:
+    Binary:
+      description: Raw file bytes.
+      type: string
+      contentEncoding: binary
+    ExternalId:
+      description: UUID or prefixed ID (`cmp_…`, `task_…`).
+      type: string
+      pattern: ^[A-Za-z0-9_-]{1,64}$
+      examples: [a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45]
+    FileId:
+      description: '`file_` + 26 lowercase base32 characters (128 random bits).'
+      type: string
+      pattern: ^file_[a-z2-7]{26}$
+      examples: [file_k3j5mfrggzdfmztwq2lknnwg23]
+    CorrelationId:
+      type: string
+      pattern: ^[A-Za-z0-9._:-]{1,128}$
+      examples: [c0a8-41f2-job_789]
+    Sha256:
+      description: SHA-256 as 64 hex characters (responses always lowercase).
+      type: string
+      pattern: ^[0-9a-fA-F]{64}$
+      examples: [9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08]
+    Kind:
+      description: |
+        File category (SAD Table 9, plus `logo`).
+        `brief`: campaign brief (campaign-manager). `asset`: generated asset (generation-worker,
+        media-worker). `package`: campaign ZIP (generation-worker). `logo`: company logo.
+      type: string
+      enum: [brief, asset, package, logo]
+    ContentType:
+      description: Canonical content type stored with the file.
+      type: string
+      enum:
+        - application/pdf
+        - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+        - application/vnd.openxmlformats-officedocument.presentationml.presentation
+        - text/plain
+        - text/markdown
+        - image/png
+        - image/jpeg
+        - image/webp
+        - video/mp4
+        - application/zip
+    StoredFile:
+      description: Returned by every upload. `companyId` is echoed so the caller can check it.
+      type: object
+      required: [fileId, companyId, kind, contentType, sizeBytes, sha256, createdAt]
+      properties:
+        fileId:
+          $ref: '#/components/schemas/FileId'
+        companyId:
+          $ref: '#/components/schemas/ExternalId'
+        kind:
+          $ref: '#/components/schemas/Kind'
+        contentType:
+          $ref: '#/components/schemas/ContentType'
+        sizeBytes:
+          type: integer
+          minimum: 1
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        createdAt:
+          type: string
+          format: date-time
+    FileMetadata:
+      description: '`StoredFile` plus labels and filename, each absent when not set.'
+      allOf:
+        - $ref: '#/components/schemas/StoredFile'
+        - type: object
+          properties:
+            campaignId:
+              $ref: '#/components/schemas/ExternalId'
+            taskId:
+              $ref: '#/components/schemas/ExternalId'
+            run:
+              type: integer
+              minimum: 1
+            filename:
+              type: string
+              maxLength: 255
+              description: Sanitised original name (display only). maxLength counts bytes in the service.
+    DownloadLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [companyId, userId]
+      properties:
+        companyId:
+          $ref: '#/components/schemas/ExternalId'
+        userId:
+          $ref: '#/components/schemas/ExternalId'
+    DownloadLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri-reference
+          description: Relative URL to give to the browser as is (plain link).
+        expiresAt:
+          type: string
+          format: date-time
+    DeletedCount:
+      type: object
+      required: [deleted]
+      properties:
+        deleted:
+          type: integer
+          minimum: 0
+          description: Number of files that left the visible state with this call.
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    ErrorCode:
+      description: Stable error codes and their HTTP status (domain/errors.go).
+      type: string
+      enum:
+        - VALIDATION_ERROR       # 400
+        - CHECKSUM_MISMATCH      # 400
+        - INVALID_TOKEN          # 401
+        - INSUFFICIENT_ROLE      # 403
+        - RESOURCE_NOT_FOUND     # 404
+        - METHOD_NOT_ALLOWED     # 405 (router only)
+        - CONFLICT               # 409
+        - LENGTH_REQUIRED        # 411
+        - FILE_TOO_LARGE         # 413
+        - UNSUPPORTED_FILE_TYPE  # 415
+        - INTERNAL_ERROR         # 500
+        - SERVICE_UNAVAILABLE    # 503
+    ErrorResponse:
+      description: Shared error envelope (SAD §3.3, same as the campaign-manager).
+      type: object
+      required: [error, correlationId]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: User-safe message. Never contains bucket names, object keys, SQL or stack traces.
+        correlationId:
+          $ref: '#/components/schemas/CorrelationId'
+
+  examples:
+    StoredAsset:
+      summary: Markdown asset of a text generation task
+      value:
+        fileId: file_k3j5mfrggzdfmztwq2lknnwg23
+        companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+        kind: asset
+        contentType: text/markdown
+        sizeBytes: 1834
+        sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+        createdAt: '2026-12-02T10:15:00Z'
+    StoredBrief:
+      summary: PDF brief uploaded by the campaign-manager
+      value:
+        fileId: file_mfrggzdfmztwq2lknnwg23tpoa
+        companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+        kind: brief
+        contentType: application/pdf
+        sizeBytes: 482113
+        sha256: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+        createdAt: '2026-12-02T09:58:12Z'
+    StoredLogo:
+      summary: PNG logo uploaded by a marketing user
+      value:
+        fileId: file_nbswy3dpeb3w64tmmqqq2345ab
+        companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+        kind: logo
+        contentType: image/png
+        sizeBytes: 48211
+        sha256: fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9
+        createdAt: '2026-12-02T09:40:00Z'
+    AssetMetadata:
+      summary: Asset with its labels
+      value:
+        fileId: file_k3j5mfrggzdfmztwq2lknnwg23
+        companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+        kind: asset
+        contentType: text/markdown
+        sizeBytes: 1834
+        sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+        createdAt: '2026-12-02T10:15:00Z'
+        campaignId: cmp_5b1e0c9a2f4d4e8b9a7c3d2e1f0a9b8c
+        taskId: task_789_linkedin_post
+        run: 1
+        filename: post.md
+    LogoMetadata:
+      summary: Logo (no labels)
+      value:
+        fileId: file_nbswy3dpeb3w64tmmqqq2345ab
+        companyId: a7d4e2b1-1c3f-4b5a-8e9d-2f6c0b1a3d45
+        kind: logo
+        contentType: image/png
+        sizeBytes: 48211
+        sha256: fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9
+        createdAt: '2026-12-02T09:40:00Z'
+        filename: logo.png
+    ErrValidation:
+      summary: Generic validation error
+      value:
+        error: { code: VALIDATION_ERROR, message: The request is invalid. }
+        correlationId: c0a8-41f2-job_789
+    ErrValidationCompanyId:
+      summary: Malformed campaignId
+      value:
+        error: { code: VALIDATION_ERROR, message: campaignId is malformed. }
+        correlationId: c0a8-41f2-job_789
+    ErrValidationLabels:
+      summary: Missing labels for an asset
+      value:
+        error: { code: VALIDATION_ERROR, message: taskId and run (>= 1) are required for kind asset. }
+        correlationId: c0a8-41f2-job_789
+    ErrValidationKind:
+      summary: Unknown kind
+      value:
+        error: { code: VALIDATION_ERROR, message: 'kind must be one of brief, asset, package, logo.' }
+        correlationId: c0a8-41f2-job_789
+    ErrValidationEmpty:
+      summary: Empty body
+      value:
+        error: { code: VALIDATION_ERROR, message: The file is empty. }
+        correlationId: c0a8-41f2-job_789
+    ErrValidationContentType:
+      summary: Missing Content-Type header
+      value:
+        error: { code: VALIDATION_ERROR, message: Content-Type is required. }
+        correlationId: c0a8-41f2-job_789
+    ErrChecksumMismatch:
+      summary: X-Content-SHA256 does not match
+      value:
+        error: { code: CHECKSUM_MISMATCH, message: The received content does not match X-Content-SHA256. }
+        correlationId: c0a8-41f2-job_789
+    ErrInvalidToken:
+      summary: Any token problem
+      value:
+        error: { code: INVALID_TOKEN, message: Invalid or missing token. }
+        correlationId: 6f1d2c3b-9a8e-4f7d-b6c5-a4e3d2c1b0a9
+    ErrInsufficientRole:
+      summary: platform_admin on company files
+      value:
+        error: { code: INSUFFICIENT_ROLE, message: Your role does not allow this action. }
+        correlationId: 6f1d2c3b-9a8e-4f7d-b6c5-a4e3d2c1b0a9
+    ErrNotFound:
+      summary: Unknown, foreign, pending or deleted file
+      value:
+        error: { code: RESOURCE_NOT_FOUND, message: File not found. }
+        correlationId: c0a8-41f2-job_789
+    ErrConflict:
+      summary: Same task run and kind being uploaded elsewhere
+      value:
+        error: { code: CONFLICT, message: 'An upload with the same task, run and kind is in progress. Retry later.' }
+        correlationId: c0a8-41f2-job_789
+    ErrLengthRequired:
+      summary: Chunked upload
+      value:
+        error: { code: LENGTH_REQUIRED, message: Content-Length is required. }
+        correlationId: c0a8-41f2-job_789
+    ErrFileTooLarge:
+      summary: Above the limit of the kind
+      value:
+        error: { code: FILE_TOO_LARGE, message: The file exceeds the size limit of its kind. }
+        correlationId: c0a8-41f2-job_789
+    ErrUnsupportedType:
+      summary: Content type not allowed for the kind
+      value:
+        error: { code: UNSUPPORTED_FILE_TYPE, message: This content type is not allowed for this kind of file. }
+        correlationId: c0a8-41f2-job_789
+    ErrContentMismatch:
+      summary: First bytes do not match the content type
+      value:
+        error: { code: UNSUPPORTED_FILE_TYPE, message: The file content does not match its content type. }
+        correlationId: c0a8-41f2-job_789
+    ErrInternal:
+      summary: Unexpected error
+      value:
+        error: { code: INTERNAL_ERROR, message: An unexpected error occurred. }
+        correlationId: c0a8-41f2-job_789
+    ErrServiceUnavailable:
+      summary: Storage or database down
+      value:
+        error: { code: SERVICE_UNAVAILABLE, message: The service is temporarily unavailable. Retry later. }
+        correlationId: c0a8-41f2-job_789
