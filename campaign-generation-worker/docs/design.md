@@ -27,11 +27,11 @@ runs up to 8 text tasks and 1 packaging task.
 | Channel | Text assets |
 |---|---|
 | LinkedIn | `POST`, `ARTICLE` |
-| Instagram | `CAPTION`, `STORY_TEXT` |
+| Instagram | `CAPTION`, `HASHTAGS` |
 | TikTok | `VIDEO_SCRIPT`, `CAPTION` |
-| Web | `BLOG_ARTICLE`, `LANDING_COPY` |
+| Web | `BLOG_ARTICLE`, `META_DESCRIPTION` |
 
-**(pending)** The campaign-manager decides which tasks it publishes; this catalogue must match its list.
+This is the list of tasks the campaign-manager publishes (agreed with its owner).
 
 All generated text is in **English**, whatever the language of the brief.
 
@@ -71,29 +71,33 @@ Every message carries the same envelope:
 }
 ```
 
-- `run` is copied unchanged into every result. A relaunch by the user comes with a new `run`.
-- `attempt` goes from 1 to 4.
-- `input.analysis` is the brief analysis produced by the analysis-worker (`output.summary`). The campaign-manager copies it into each task **(pending)**.
+- `run` is an integer that starts at 1 and is counted per task. It is copied unchanged into every result. When a user relaunches a task, the task keeps its `taskId`, `run` goes up by one and `attempt` goes back to 1.
+- `attempt` goes from 1 to 4. The campaign-manager sets it to 1, and the worker increments it on each retry. The value in the body is the one that counts.
+- `input.analysis` is the brief analysis produced by the analysis-worker (`output.summary`). The campaign-manager copies it into each task, frozen when the job is created. The worker ignores `briefFileId`.
 - The brand profile and guideline versions are fixed when the job starts (BR5).
 
-A successful result lists the produced files:
+Every result carries the same envelope (`schemaVersion` `1.0`), plus `occurredAt` (ISO 8601, UTC).
+`task.started` has nothing else. A successful result lists the produced files:
 
 ```json
 {
+  "messageId": "msg_3f9a1c…",
   "messageType": "campaign.task.succeeded",
-  "status": "SUCCEEDED",
-  "jobId": "job_789", "taskId": "task_789_linkedin_post", "run": 1, "attempt": 1,
-  "assets": [{
-    "fileId": "file_900", "channel": "LINKEDIN", "assetKind": "POST",
-    "contentType": "text/markdown", "sizeBytes": 1834,
-    "guidelineVersion": "v2", "brandProfileVersion": "brand_v3"
-  }],
+  "schemaVersion": "1.0",
+  "jobId": "job_789", "taskId": "task_789_linkedin_post", "campaignId": "cmp_123",
+  "companyId": "company_001", "taskType": "TEXT_GENERATION",
+  "run": 1, "attempt": 1, "correlationId": "c0a8-41f2-job_789",
+  "occurredAt": "2026-11-06T10:15:30.123Z",
+  "assets": [{ "fileId": "file_900", "kind": "POST", "contentType": "text/markdown", "sizeBytes": 1834 }],
   "error": null
 }
 ```
 
-**(pending)** The exact result layout (`assets` as in the SAD, or an `output` object) must be aligned with the
-campaign-manager. The JSON Schemas will live in `contracts/` and then move to `docs/api/messages/` (SAD 3.7).
+A failed result has `assets: []` and `error: {code, message, retryable, retriesExhausted}`.
+
+**(pending, campaign-manager)** The allowed values of `kind`, and whether optional fields such as generation
+metadata (model, tokens) may be added. The JSON Schemas will live in `contracts/` and then move to
+`docs/api/messages/` (SAD 3.7).
 
 ### 3.2 HTTP calls (internal network)
 
@@ -178,7 +182,7 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 
 - Temporary errors (timeouts, HTTP 429, 5xx) are retried after **10 s, 60 s and 300 s**. That makes 4 attempts in total (BR7).
 - The wait happens inside RabbitMQ, so the worker stays free for other tasks in the meantime.
-- **(pending, broker owner)** How it works:
+- How it works (agreed with the broker owner):
   - The retry copy goes to a headers exchange `campaign.retry`, with the header `retry-delay` set to `10s`, `60s` or `300s`.
   - Each retry queue has a fixed TTL. When the TTL expires, the message goes back to its original queue.
   - The header must not start with `x-`, because RabbitMQ ignores such headers for routing.
@@ -205,8 +209,9 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 | Provider hanging | 4 × 180 s + 10 + 60 + 300 s + 3 postponements ≈ **22 min**, under the 30 min target |
 | Provider answering errors | ≈ 9 min |
 
-**(pending, campaign-manager)** The watchdog limit for text tasks (5 min) is shorter than "one attempt + the 300 s
-retry delay" (about 8.5 min). Proposal: raise it to 9 min.
+The campaign-manager's watchdog counts from the last `task.started`, attempt by attempt. For text tasks it was raised
+to 9 min (15 s in the demo). **(pending)** This is still shorter than our attempt deadline plus the longest retry
+delay; see the open point with the campaign-manager.
 
 ### 5.6 Demo timings
 
@@ -301,5 +306,5 @@ The demo LLM timeout has a floor of 6 s, so that a normal 3 s call never times o
 | No package task schema | Defined (assets with status, file, type, size) | Needed to build the ZIP and the manifest |
 | Python libraries (§4) | Go equivalents | Language choice for this worker |
 | Breaker sends tasks "straight to retry" | Postponement does not use an attempt | Avoids failing tasks after a short outage |
-| Watchdog 5 min for text | Proposal: 9 min | Must cover one attempt plus the longest retry delay |
+| Watchdog 5 min for text | 9 min, counted per attempt (agreed) | Must cover one attempt plus the longest retry delay |
 | Every service validates the JWT | No auth on internal worker calls (MVP) | Accepted risk, see §7 |
