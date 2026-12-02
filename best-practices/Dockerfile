@@ -12,8 +12,13 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Create a normal user: the service should not run as root (administrator)
-RUN useradd --create-home appuser
+# Create a normal user (the service should not run as root) and the /data folder it can write to
+RUN useradd --create-home appuser \
+    && mkdir /data \
+    && chown appuser /data
+
+# Where the database lives inside the container (a Docker volume is mounted on /data)
+ENV DATABASE_PATH=/data/knowledge_db.sqlite3
 
 # Copy only the service code
 COPY app ./app
