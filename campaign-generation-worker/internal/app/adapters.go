@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -28,11 +29,15 @@ func (p publisher) PublishResult(ctx context.Context, m task.Message) error {
 	})
 }
 
-func (p publisher) PublishRetry(ctx context.Context, m task.Message, queue string, delay task.RetryDelay) error {
+func (p publisher) PublishRetry(ctx context.Context, m task.Message, r task.Retry) error {
 	return p.p.Publish(ctx, messaging.Publishing{
-		Exchange:      messaging.ExchangeRetry,
-		RoutingKey:    queue, // the retry queue dead-letters the copy back to it
-		Headers:       map[string]string{messaging.HeaderRetryDelay: string(delay)},
+		Exchange:   messaging.ExchangeRetry,
+		RoutingKey: r.Queue, // the retry queue dead-letters the copy back to it
+		Headers: map[string]string{
+			messaging.HeaderRetryDelay: string(r.Delay),
+			// Dead-lettering keeps the headers: the copy comes back with it.
+			task.HeaderDeferrals: strconv.Itoa(r.Deferrals),
+		},
 		MessageID:     m.MessageID,
 		CorrelationID: m.CorrelationID,
 		Body:          m.Body,

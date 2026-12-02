@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Code is a task error code, reported in task.failed results (docs/design.md).
 type Code string
@@ -69,6 +72,10 @@ type TaskError struct {
 	Code      Code
 	Retryable bool
 	Err       error
+	// RetryAfter is the wait asked by the provider (Retry-After header of an
+	// AI_PROVIDER_RATE_LIMITED answer); zero when there is none. The next
+	// retry waits at least this long.
+	RetryAfter time.Duration
 }
 
 // NewError returns a TaskError with the default retry policy of code.

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
@@ -44,14 +45,28 @@ const (
 	RetryDelay300s RetryDelay = "300s"
 )
 
+// HeaderDeferrals is the AMQP header that counts the breaker deferrals of a
+// task run (D12). It is set on every copy of the task the worker publishes.
+const HeaderDeferrals = "deferrals"
+
+// Retry says where a task copy goes and what travels with it besides the body.
+type Retry struct {
+	// Queue is the task queue the copy goes back to after Delay.
+	Queue string
+	Delay RetryDelay
+	// Deferrals is the value of the HeaderDeferrals header of the copy.
+	Deferrals int
+}
+
 // Publisher publishes with broker confirmation: a nil error means the broker
 // confirmed the message.
 type Publisher interface {
 	// PublishResult publishes on campaign.results.
 	PublishResult(ctx context.Context, m Message) error
-	// PublishRetry publishes a task copy to the campaign.retry exchange; after
-	// delay it goes back to queue.
-	PublishRetry(ctx context.Context, m Message, queue string, delay RetryDelay) error
+	// PublishRetry publishes a task copy to the campaign.retry exchange, with
+	// the retry-delay header r.Delay and the deferrals header r.Deferrals; after
+	// the delay it goes back to r.Queue.
+	PublishRetry(ctx context.Context, m Message, r Retry) error
 }
 
 // Acknowledger settles a delivery with the broker.
@@ -64,6 +79,31 @@ type Acknowledger interface {
 type Delivery struct {
 	Body []byte
 	Ack  Acknowledger
+	// Deferrals is the value of the HeaderDeferrals header (ParseDeferrals);
+	// 0 when the header is absent.
+	Deferrals int
+}
+
+// ParseDeferrals reads the value of the HeaderDeferrals header. The worker
+// writes it as a decimal string; integers are accepted too. A missing or
+// invalid value is 0; the result is capped at MaxDeferrals.
+func ParseDeferrals(v any) int {
+	var n int64
+	switch v := v.(type) {
+	case string:
+		n, _ = strconv.ParseInt(v, 10, 64)
+	case int:
+		n = int64(v)
+	case int8:
+		n = int64(v)
+	case int16:
+		n = int64(v)
+	case int32:
+		n = int64(v)
+	case int64:
+		n = v
+	}
+	return int(min(max(n, 0), MaxDeferrals))
 }
 
 // Handler does the work of one task type. It decodes and validates the body
@@ -95,6 +135,7 @@ type Outcome string
 const (
 	OutcomeSucceeded    Outcome = "succeeded"     // result published, acked
 	OutcomeRetried      Outcome = "retried"       // retry copy published, acked
+	OutcomeDeferred     Outcome = "deferred"      // breaker open: copy with the same attempt published, acked
 	OutcomeFailed       Outcome = "failed"        // failed result published, dead-lettered
 	OutcomeReplayed     Outcome = "replayed"      // final result published again, settled as before
 	OutcomeStale        Outcome = "stale"         // older attempt than the task log, acked and dropped
@@ -124,6 +165,8 @@ type Config struct {
 	PublishRetryBudget time.Duration
 	// Now replaces time.Now (tests).
 	Now func() time.Time
+	// Observer is told what happens to deliveries (metrics). Nil means none.
+	Observer Observer
 }
 
 // Processor applies the processing protocol to each delivery:
@@ -144,12 +187,29 @@ func NewProcessor(cfg Config) *Processor {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Observer == nil {
+		cfg.Observer = nopObserver{}
+	}
 	return &Processor{cfg: cfg}
 }
 
 // Process handles one delivery and settles it. ctx is the task context: it is
 // cancelled only to abandon the task (shutdown), which requeues it.
 func (p *Processor) Process(ctx context.Context, d Delivery) Outcome {
+	var rep report
+	out := OutcomeRequeued // if process panics, the caller requeues the delivery
+	defer func() { p.cfg.Observer.DeliveryDone(rep.taskType, string(out), rep.code) }()
+	out = p.process(ctx, d, &rep)
+	return out
+}
+
+// report collects what the Observer is told about a delivery.
+type report struct {
+	taskType domain.TaskType
+	code     domain.Code
+}
+
+func (p *Processor) process(ctx context.Context, d Delivery, rep *report) Outcome {
 	e, err := domain.DecodeEnvelope(d.Body)
 	if err != nil {
 		// No IDs to report a result with: straight to the dead-letter queue.
@@ -168,6 +228,10 @@ func (p *Processor) Process(ctx context.Context, d Delivery) Outcome {
 	)
 	ctx = logging.WithLogger(ctx, log)
 	log.Info("task received", logging.Event("task_received"))
+	if _, known := taskQueues[e.TaskType]; known {
+		rep.taskType = e.TaskType
+	}
+	deferrals := min(max(d.Deferrals, 0), MaxDeferrals)
 
 	entry, err := p.cfg.Log.BeginDelivery(ctx, e)
 	if err != nil {
@@ -184,12 +248,16 @@ func (p *Processor) Process(ctx context.Context, d Delivery) Outcome {
 	case entry.State.Final():
 		return p.replay(ctx, d, entry)
 	case entry.State == domain.StateRetryScheduled:
-		return p.publishRetry(ctx, d, e, entry.RetryPublished)
-	case entry.Deliveries > p.cfg.MaxDeliveries:
+		// The error of the attempt is gone: the copy waits the attempt's tier.
+		return p.publishRetry(ctx, d, e, retryDelay(e.Attempt, 0), deferrals, entry.RetryPublished)
+	// A deferral is not recorded in the task log: each deferred copy comes
+	// back as one more delivery of the same attempt, so it raises the limit.
+	case entry.Deliveries > p.cfg.MaxDeliveries+deferrals:
 		log.Error("poison message: too many deliveries without an outcome",
 			logging.Event("poison_message"), slog.Int("deliveries", entry.Deliveries))
 		te := domain.NewError(domain.CodeInternalError, fmt.Errorf("attempt delivered %d times without an outcome", entry.Deliveries))
 		te.Retryable = false
+		rep.code = te.Code
 		return p.finish(ctx, d, e, domain.NewFailed(e, te, p.cfg.Now()))
 	}
 
@@ -208,16 +276,26 @@ func (p *Processor) Process(ctx context.Context, d Delivery) Outcome {
 		return p.finish(ctx, d, e, domain.NewSucceeded(e, assets, p.cfg.Now()))
 	}
 
-	te := domain.AsTaskError(err)
-	if te.Retryable && e.Attempt < domain.MaxAttempts {
+	act := decide(err, e.Attempt, deferrals)
+	rep.code = act.err.Code
+	switch act.kind {
+	case actionDefer:
+		log.Warn("provider paused, task deferred", logging.Event("task_deferred"),
+			slog.String("code", string(act.err.Code)), slog.Int("deferrals", deferrals+1), logging.Err(act.err))
+		return p.publishDeferral(ctx, d, e, deferrals)
+	case actionRetry:
 		log.Warn("attempt failed, retry scheduled", logging.Event("retry_scheduled"),
-			slog.String("code", string(te.Code)), logging.Err(te))
+			slog.String("code", string(act.err.Code)), slog.String("delay", string(act.delay)), logging.Err(act.err))
 		if err := p.cfg.Log.RecordRetryScheduled(ctx, e.TaskID, e.Run, e.Attempt); err != nil {
 			return p.recordFailed(ctx, d, e, err)
 		}
-		return p.publishRetry(ctx, d, e, false)
+		return p.publishRetry(ctx, d, e, act.delay, deferrals, false)
+	default:
+		if act.exhausted {
+			log.Warn("last attempt failed, retries exhausted", slog.String("code", string(act.err.Code)), logging.Err(act.err))
+		}
+		return p.finish(ctx, d, e, domain.NewFailed(e, act.err, p.cfg.Now()))
 	}
-	return p.finish(ctx, d, e, domain.NewFailed(e, te, p.cfg.Now()))
 }
 
 // run calls the handler under the attempt deadline and turns a panic into an
@@ -237,6 +315,9 @@ func (p *Processor) run(ctx context.Context, e domain.Envelope, body []byte) (as
 			assets, err = nil, domain.NewError(domain.CodeInternalError, fmt.Errorf("handler panic: %v", r))
 		}
 	}()
+	p.cfg.Observer.HandlerStarted(e.TaskType)
+	start := p.cfg.Now()
+	defer func() { p.cfg.Observer.HandlerFinished(e.TaskType, p.cfg.Now().Sub(start)) }()
 	return h.Handle(ctx, body)
 }
 
@@ -321,43 +402,59 @@ func (p *Processor) replay(ctx context.Context, d Delivery, entry domain.LogEntr
 
 // publishRetry publishes the copy of the task for the next attempt (unless it
 // is already confirmed), records it and acks the delivery.
-func (p *Processor) publishRetry(ctx context.Context, d Delivery, e domain.Envelope, alreadyPublished bool) Outcome {
-	log := logging.FromContext(ctx)
+func (p *Processor) publishRetry(ctx context.Context, d Delivery, e domain.Envelope, delay RetryDelay, deferrals int, alreadyPublished bool) Outcome {
 	if !alreadyPublished {
-		m, err := retryCopy(d.Body, e)
-		if err != nil {
-			log.Error("cannot build retry copy", logging.Err(err))
-			p.settle(d, false, true)
-			return OutcomeRequeued
-		}
-		queue := taskQueues[e.TaskType]
-		delay := retryDelay(e.Attempt)
-		if !p.publishWithRetry(ctx, "retry", func(ctx context.Context) error {
-			return p.cfg.Publisher.PublishRetry(ctx, m, queue, delay)
-		}) {
+		next := e.Attempt + 1
+		id := domain.ResultMessageID(e.TaskID, e.Run, next, "campaign.task.retry")
+		if !p.publishCopy(ctx, d, e, next, id, Retry{Queue: taskQueues[e.TaskType], Delay: delay, Deferrals: deferrals}) {
 			p.settle(d, false, true)
 			return OutcomeRequeued
 		}
 		if err := p.cfg.Log.MarkRetryPublished(ctx, e.TaskID, e.Run, e.Attempt); err != nil {
 			// The copy is out: at worst a redelivery publishes it again, and the
 			// next attempt is then delivered twice (the task log replays it).
-			log.Warn("cannot mark retry as published", logging.Err(err))
+			logging.FromContext(ctx).Warn("cannot mark retry as published", logging.Err(err))
 		}
 	}
 	p.settle(d, true, false)
 	return OutcomeRetried
 }
 
-// retryCopy returns the task message for the next attempt: same body, with
-// attempt + 1 and a new, deterministic messageId. Unknown fields are kept.
-func retryCopy(body []byte, e domain.Envelope) (Message, error) {
+// publishDeferral publishes a copy of the task with the same attempt and one
+// more deferral, then acks the delivery (D12). Nothing is recorded in the task
+// log: if the delivery comes back before the ack, the attempt simply runs again.
+func (p *Processor) publishDeferral(ctx context.Context, d Delivery, e domain.Envelope, deferrals int) Outcome {
+	next := deferrals + 1
+	id := domain.ResultMessageID(e.TaskID, e.Run, e.Attempt, fmt.Sprintf("campaign.task.deferral.%d", next))
+	if !p.publishCopy(ctx, d, e, e.Attempt, id, Retry{Queue: taskQueues[e.TaskType], Delay: deferDelay, Deferrals: next}) {
+		p.settle(d, false, true)
+		return OutcomeRequeued
+	}
+	p.settle(d, true, false)
+	return OutcomeDeferred
+}
+
+// publishCopy publishes a copy of the delivered task with the given attempt
+// and messageId to the retry exchange. It reports whether the broker confirmed it.
+func (p *Processor) publishCopy(ctx context.Context, d Delivery, e domain.Envelope, attempt int, id string, r Retry) bool {
+	m, err := taskCopy(d.Body, e, attempt, id)
+	if err != nil {
+		logging.FromContext(ctx).Error("cannot build task copy", logging.Err(err))
+		return false
+	}
+	return p.publishWithRetry(ctx, "retry", func(ctx context.Context) error {
+		return p.cfg.Publisher.PublishRetry(ctx, m, r)
+	})
+}
+
+// taskCopy returns the task message with the given attempt and messageId. The
+// rest of the body, unknown fields included, is kept.
+func taskCopy(body []byte, e domain.Envelope, attempt int, id string) (Message, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return Message{}, err
 	}
-	next := e.Attempt + 1
-	id := domain.ResultMessageID(e.TaskID, e.Run, next, "campaign.task.retry")
-	fields["attempt"] = json.RawMessage(fmt.Sprint(next))
+	fields["attempt"] = json.RawMessage(strconv.Itoa(attempt))
 	idJSON, err := json.Marshal(id)
 	if err != nil {
 		return Message{}, err
@@ -368,18 +465,6 @@ func retryCopy(body []byte, e domain.Envelope) (Message, error) {
 		return Message{}, err
 	}
 	return Message{MessageID: id, CorrelationID: e.CorrelationID, Body: out}, nil
-}
-
-// retryDelay is the wait before the next attempt: 10 s, 60 s, then 300 s (BR7).
-func retryDelay(attempt int) RetryDelay {
-	switch attempt {
-	case 1:
-		return RetryDelay10s
-	case 2:
-		return RetryDelay60s
-	default:
-		return RetryDelay300s
-	}
 }
 
 // publishStarted publishes task.started. It is best effort: a failure is
