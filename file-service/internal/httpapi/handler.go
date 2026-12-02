@@ -1,0 +1,91 @@
+// Package httpapi is the HTTP layer of the File Service: routes, middlewares,
+// the JSON error envelope of plan §3.1 and the server settings of §7.
+//
+// Every route (public, internal, health, metrics) is served on one port (D16).
+package httpapi
+
+import (
+	"log/slog"
+	"net/http"
+)
+
+// Options holds what the handlers need. Later steps add their dependencies
+// here (file use cases, token verifiers, metrics) and their routes in routes.
+type Options struct {
+	// Logger is the base logger. Each request gets a child carrying its correlationId.
+	Logger *slog.Logger
+}
+
+// api holds the handlers and their dependencies.
+type api struct {
+	opts Options
+}
+
+// NewHandler returns the root handler of the service: every route behind the
+// common middlewares.
+func NewHandler(opts Options) http.Handler {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	a := &api{opts: opts}
+	mux := http.NewServeMux()
+	a.routes(mux)
+	return withMiddlewares(router{mux: mux}, opts.Logger)
+}
+
+// routes registers every endpoint, with Go 1.22 method and path patterns.
+func (a *api) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /health/live", a.live)
+}
+
+// withMiddlewares wraps h, outermost first: correlation ID (needed by the
+// others), access log (sees the final status, including a recovered panic),
+// panic recovery.
+func withMiddlewares(h http.Handler, logger *slog.Logger) http.Handler {
+	return correlate(logger)(accessLog(recoverPanics(h)))
+}
+
+type healthBody struct {
+	Status string `json:"status"`
+}
+
+// live answers 200 as long as the process can serve HTTP (SAD Table 12).
+func (a *api) live(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, healthBody{Status: "ok"})
+}
+
+// router serves the registered routes, and answers unknown routes (404) and
+// methods (405) with the JSON envelope instead of the plain-text answers of
+// ServeMux.
+type router struct {
+	mux *http.ServeMux
+}
+
+func (rt router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h, pattern := rt.mux.Handler(r)
+	if pattern != "" {
+		rt.mux.ServeHTTP(w, r) // sets r.Pattern and the path values
+		return
+	}
+
+	// No pattern: h is the mux's own 404, 405 or redirect handler. Run it on a
+	// probe to learn which status (and Allow header) it would send.
+	probe := &probeWriter{header: http.Header{}}
+	h.ServeHTTP(probe, r)
+	if probe.status == http.StatusMethodNotAllowed {
+		w.Header().Set("Allow", probe.header.Get("Allow"))
+		WriteError(w, r, errMethodNotAllowed)
+		return
+	}
+	WriteError(w, r, errRouteNotFound)
+}
+
+// probeWriter records the status and headers of a response and drops its body.
+type probeWriter struct {
+	header http.Header
+	status int
+}
+
+func (p *probeWriter) Header() http.Header         { return p.header }
+func (p *probeWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (p *probeWriter) WriteHeader(code int)        { p.status = code }

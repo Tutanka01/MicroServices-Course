@@ -9,7 +9,8 @@ The File Service is the **only** Brightfield component that touches the object s
 - serves personal download links that expire after 15 minutes (FR12, BR8);
 - deletes files for compensation, retention (30 days) and company closure (BR8).
 
-> Status: early scaffolding. Only the command skeleton exists.
+> Status: early development. The HTTP server skeleton runs (`/health/live`); the file
+> endpoints come next.
 
 ## Requirements
 
@@ -25,12 +26,37 @@ make test     # unit tests with the race detector
 make check    # fmt, vet, lint, tests, secret scan: run it before every commit
 ```
 
+## Configuration
+
+Everything comes from `FS_*` environment variables. `.env.example` lists all of them with
+their defaults; copy it to `.env` (git-ignored) and fill the four required values:
+`FS_MINIO_ACCESS_KEY`, `FS_MINIO_SECRET_KEY`, `FS_JWT_PUBLIC_KEY_PATH` and
+`FS_DOWNLOAD_TOKEN_SECRET` (at least 32 bytes: `openssl rand -base64 48`).
+
+The service refuses to start, with a message naming each bad variable, when a value is
+missing or invalid (unknown log level, short secret, `FS_PENDING_TIMEOUT` not above the
+60 s upload deadline, non-positive duration or size…). Secret values are never printed.
+
+## Run locally
+
+```bash
+set -a; . ./.env; set +a        # export the variables of .env
+make run                        # build, then start on FS_HTTP_ADDR (default :8080)
+curl -i localhost:8080/health/live
+```
+
+Logs are JSON lines on stdout. `Ctrl-C` (or `SIGTERM`) stops accepting connections and
+waits up to 25 s for in-flight requests.
+
 ## Layout
 
 ```
-cmd/file-service/     entry point (run, version)
-internal/buildinfo/   version metadata injected at build time
-internal/domain/      file kinds, rules, identifiers, content sniffing
+cmd/file-service/         entry point (run, version)
+internal/buildinfo/       version metadata injected at build time
+internal/config/          env loading, validation, Secret type
+internal/domain/          file kinds, rules, identifiers, content sniffing
+internal/httpapi/         router, middlewares, JSON error envelope, server settings
+internal/observability/   JSON logging (slog)
 ```
 
 ## Conventions
