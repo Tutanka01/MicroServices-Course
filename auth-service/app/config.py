@@ -3,8 +3,9 @@
 import os
 from dataclasses import dataclass
 
-# Default location of the SQLite database file (auth_db) when running locally
+# Default values when running locally
 DEFAULT_DATABASE_PATH = "data/auth_db.sqlite3"
+DEFAULT_BCRYPT_ROUNDS = 12
 
 
 @dataclass(frozen=True)
@@ -12,10 +13,12 @@ class Settings:
     """All the configurable values of the service, in one place."""
 
     database_path: str
+    bcrypt_rounds: int
 
 
 def load_settings() -> Settings:
     """Read the settings from environment variables, using defaults when missing."""
     return Settings(
         database_path=os.getenv("DATABASE_PATH", DEFAULT_DATABASE_PATH),
+        bcrypt_rounds=int(os.getenv("BCRYPT_ROUNDS", DEFAULT_BCRYPT_ROUNDS)),
     )

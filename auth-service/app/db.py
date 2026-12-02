@@ -1,6 +1,7 @@
 """Access to the SQLite database of the service (auth_db)."""
 
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -82,3 +83,40 @@ def init_db(database_path: str) -> None:
             )
     finally:
         connection.close()
+
+
+class EmailAlreadyRegistered(Exception):
+    """Raised when someone registers with an email that already has an account."""
+
+
+def create_company_with_user(
+    database_path: str, company_name: str, email: str, full_name: str, password_hash: str
+) -> dict:
+    """Create a company, its first marketing user and brand profile v1, all or nothing."""
+    company_id = str(uuid.uuid4())
+    user_id = str(uuid.uuid4())
+    created_at = now_utc()
+    connection = connect(database_path)
+    try:
+        with connection:
+            connection.execute(
+                "INSERT INTO companies (id, name, created_at) VALUES (?, ?, ?)",
+                (company_id, company_name, created_at),
+            )
+            connection.execute(
+                "INSERT INTO users (id, company_id, email, full_name, password_hash, role, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'marketing_user', ?)",
+                (user_id, company_id, email, full_name, password_hash, created_at),
+            )
+            connection.execute(
+                "INSERT INTO brand_profile_versions (company_id, version, version_number, name, "
+                "colours, updated_by, created_at, is_current) VALUES (?, 'brand_v1', 1, ?, '[]', ?, ?, 1)",
+                (company_id, company_name, user_id, created_at),
+            )
+    except sqlite3.IntegrityError as error:
+        if "users.email" in str(error):
+            raise EmailAlreadyRegistered() from error
+        raise
+    finally:
+        connection.close()
+    return {"userId": user_id, "companyId": company_id}
