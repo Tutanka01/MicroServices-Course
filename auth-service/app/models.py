@@ -1,0 +1,41 @@
+"""Data shapes of the API: request and response bodies."""
+
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+# Something@something.something, without spaces (simple check, no extra library)
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+Email = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, to_lower=True, max_length=254, pattern=EMAIL_PATTERN),
+]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class RegisterRequest(BaseModel):
+    """Body of POST /api/v1/auth/register (architecture document, Table 7)."""
+
+    email: Email
+    password: Annotated[str, Field(min_length=12, max_length=64)]
+    companyName: Name
+    fullName: Name
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_in_bcrypt(cls, password: str) -> str:
+        # bcrypt only accepts up to 72 bytes (accents and emojis use more than 1 byte)
+        if len(password.encode("utf-8")) > 72:
+            raise ValueError("Password is too long.")
+        return password
+
+
+class RegisterResponse(BaseModel):
+    """The new account. It never contains the password or its hash."""
+
+    userId: str
+    companyId: str
+    email: str
+    fullName: str
+    role: str
