@@ -72,6 +72,10 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	return e, nil
 }
 
+// ValidID reports whether id has the format of the IDs in messages (jobId,
+// taskId, fileId…): 1 to 64 letters, digits, "_" or "-".
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
 // ValidCorrelationID reports whether id can be used as a correlation ID.
 func ValidCorrelationID(id string) bool { return correlationIDPattern.MatchString(id) }
 

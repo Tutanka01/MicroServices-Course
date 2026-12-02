@@ -197,6 +197,13 @@ func TestValidCorrelationID(t *testing.T) {
 	assert.False(t, domain.ValidCorrelationID(strings.Repeat("c", 129)))
 }
 
+func TestValidID(t *testing.T) {
+	assert.True(t, domain.ValidID("file_k3j5ABC-9"))
+	assert.False(t, domain.ValidID(""))
+	assert.False(t, domain.ValidID("../etc"))
+	assert.False(t, domain.ValidID(strings.Repeat("f", 65)))
+}
+
 func TestCatalogue(t *testing.T) {
 	assert.True(t, domain.IsTextAsset(domain.ChannelTikTok, domain.KindCaption))
 	assert.True(t, domain.IsTextAsset(domain.ChannelWeb, domain.KindMetaDescription))
