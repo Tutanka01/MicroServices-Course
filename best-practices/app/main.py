@@ -4,8 +4,9 @@ import json
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import Depends, FastAPI, Query
 
+from app.auth import MARKETING_USER, PLATFORM_ADMIN, require_roles
 from app.config import load_settings
 from app.db import get_guideline, init_db
 from app.errors import ApiError, register_error_handlers
@@ -40,7 +41,11 @@ def health_live() -> dict:
     return {"status": "UP"}
 
 
-@app.get("/api/v1/guidelines/{channel}", tags=["guidelines"])
+@app.get(
+    "/api/v1/guidelines/{channel}",
+    tags=["guidelines"],
+    dependencies=[Depends(require_roles(MARKETING_USER, PLATFORM_ADMIN))],
+)
 def read_guideline(
     channel: Channel,
     version: Annotated[
