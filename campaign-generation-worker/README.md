@@ -50,6 +50,12 @@ GW_PUBLISH_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ \
 GW_TEST_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ make test-integration
 ```
 
+Integration tests (`-tags integration`) need the dev broker with the **demo** definitions (retry delays of 167 ms,
+1 s and 5 s). `GW_TEST_AMQP_URL` names a user with the permissions of `generation-worker`. That user can neither read
+`campaign.results` nor `campaign.dead-letter`, so the tests count their messages. To also check the messages
+themselves, set `GW_TEST_OBSERVER_AMQP_URL` to a user that may read those two queues (configure and write `^$`):
+the tests then **consume** the messages of these queues (dev broker only).
+
 ## Configuration
 
 The worker reads environment variables only. Every variable starts with `GW_`, except `OPENAI_API_KEY`. `.env.example` lists all of them with their defaults. An invalid configuration stops the worker at startup, and the error lists every problem it found.
@@ -111,6 +117,8 @@ with code 1 and `restart: unless-stopped` starts it again (the reconnect supervi
 | `gw_tasks_total` | counter: settled deliveries | `task_type`, `status` (protocol outcome: `succeeded`, `failed`, `retried`, `deferred`, `replayed`, `stale`, `requeued`, `dead_lettered`), `error_code` (empty when there is no error) |
 | `gw_task_duration_seconds` | histogram: handler duration of one attempt (buckets 0.25 s to 300 s) | `task_type` |
 | `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |
+| `gw_task_attempts` | histogram: attempt that ended each run, success or final failure (buckets 1 to 5) | `task_type` |
+| `gw_publish_failures_total` | counter: publishes not confirmed by the broker, each try counted | `kind` (`started`, `result`, `retry`) |
 | `gw_http_client_requests_total` | counter: calls to internal services | `dependency` (`best-practices`, `auth-company`, `file-service`), `code_class` (`2xx`, `4xx`, `5xx`, `error` when no answer) |
 | `gw_http_client_duration_seconds` | histogram: time until the response headers (buckets 5 ms to 20 s) | `dependency` |
 

@@ -4,7 +4,7 @@
 // Labels never carry a companyId, a taskId or any other unbounded value. Each
 // metric is added in the step that creates the behaviour it measures
 // (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
-// calls (step 2.2).
+// calls (step 2.2), attempts and publish failures (step 3.2).
 package metrics
 
 import (
@@ -28,6 +28,12 @@ var HTTPDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1,
 // They cover the demo (TIME_SCALE=60) and real-world durations.
 var DurationBuckets = []float64{0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 180, 300}
 
+// AttemptBuckets are the buckets of gw_task_attempts: one per attempt (1 to 4).
+var AttemptBuckets = []float64{1, 2, 3, 4, 5}
+
+// publishKinds are the kinds of gw_publish_failures_total (task.Publish*).
+var publishKinds = []string{"started", "result", "retry"}
+
 // unknownTaskType replaces a task type the worker does not handle, so that a
 // malformed message cannot create new label values.
 const unknownTaskType = "unknown"
@@ -45,9 +51,11 @@ type Build struct {
 type Metrics struct {
 	registry *prometheus.Registry
 
-	tasks    *prometheus.CounterVec
-	duration *prometheus.HistogramVec
-	inFlight *prometheus.GaugeVec
+	tasks           *prometheus.CounterVec
+	duration        *prometheus.HistogramVec
+	inFlight        *prometheus.GaugeVec
+	attempts        *prometheus.HistogramVec
+	publishFailures *prometheus.CounterVec
 
 	httpRequests *prometheus.CounterVec
 	httpDuration *prometheus.HistogramVec
@@ -73,6 +81,15 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Name: "gw_tasks_in_flight",
 			Help: "Task handlers running now.",
 		}, []string{"task_type"}),
+		attempts: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "gw_task_attempts",
+			Help:    "Attempt that ended each task run (success or final failure).",
+			Buckets: AttemptBuckets,
+		}, []string{"task_type"}),
+		publishFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gw_publish_failures_total",
+			Help: "Publishes not confirmed by the broker, by kind (started, result, retry). Each try counts.",
+		}, []string{"kind"}),
 		httpRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gw_http_client_requests_total",
 			Help: "Calls to internal services, by dependency and status class (error: no answer).",
@@ -100,13 +117,18 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 		return 0
 	})
 
-	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.httpRequests, m.httpDuration, buildInfo, connected)
+	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.attempts, m.publishFailures,
+		m.httpRequests, m.httpDuration, buildInfo, connected)
 
 	// Export the series of every task type from the start (at 0), so that
 	// dashboards and rate() see them before the first task.
 	for _, t := range knownTaskTypes {
 		m.duration.WithLabelValues(string(t))
 		m.inFlight.WithLabelValues(string(t))
+		m.attempts.WithLabelValues(string(t))
+	}
+	for _, k := range publishKinds {
+		m.publishFailures.WithLabelValues(k)
 	}
 	return m
 }
@@ -135,6 +157,25 @@ func (m *Metrics) HandlerFinished(taskType domain.TaskType, d time.Duration) {
 // (succeeded, failed, retried…); code is empty when there is no error.
 func (m *Metrics) DeliveryDone(taskType domain.TaskType, outcome string, code domain.Code) {
 	m.tasks.WithLabelValues(label(taskType), outcome, string(code)).Inc()
+}
+
+// TaskEnded records the attempt that ended a task run (task.Observer).
+func (m *Metrics) TaskEnded(taskType domain.TaskType, attempt int) {
+	m.attempts.WithLabelValues(label(taskType)).Observe(float64(attempt))
+}
+
+// PublishFailed counts a publish the broker did not confirm (task.Observer).
+// An unexpected kind is counted as "other", so that labels stay bounded.
+func (m *Metrics) PublishFailed(kind string) {
+	m.publishFailures.WithLabelValues(publishKind(kind)).Inc()
+}
+
+// publishKind returns kind as a bounded label value.
+func publishKind(kind string) string {
+	if slices.Contains(publishKinds, kind) {
+		return kind
+	}
+	return "other"
 }
 
 // label returns the task type as a bounded label value.

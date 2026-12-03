@@ -145,3 +145,30 @@ func TestHTTPClientMetrics(t *testing.T) {
 		assert.Contains(t, body, want)
 	}
 }
+
+func TestAttemptsAndPublishFailures(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), `gw_publish_failures_total{kind="retry"} 0`, "exported from the start")
+
+	m.TaskEnded(domain.TaskTypeText, 1)
+	m.TaskEnded(domain.TaskTypeText, 4)
+	m.PublishFailed("result")
+	m.PublishFailed("result")
+	m.PublishFailed("started")
+	m.PublishFailed("attacker-chosen-value")
+
+	body := scrape(t, m)
+	for _, want := range []string{
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="1"} 1`,
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="3"} 1`,
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="4"} 2`,
+		`gw_task_attempts_count{task_type="PACKAGING"} 0`,
+		`gw_publish_failures_total{kind="result"} 2`,
+		`gw_publish_failures_total{kind="started"} 1`,
+		`gw_publish_failures_total{kind="retry"} 0`,
+		`gw_publish_failures_total{kind="other"} 1`,
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "attacker-chosen-value")
+}

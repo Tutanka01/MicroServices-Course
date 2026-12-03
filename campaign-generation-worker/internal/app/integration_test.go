@@ -5,7 +5,10 @@
 // so tasks are injected through campaign.retry (10s tier: 167 ms with the demo
 // definitions) and come back to campaign.generation. It may not read
 // campaign.results or the dead-letter queue either: they are observed through
-// the message counts of passive declares.
+// the message counts of passive declares, and, when GW_TEST_OBSERVER_AMQP_URL
+// names a user allowed to read them, through their messages.
+//
+// The retry tests need the demo definitions (retry delays of 167 ms, 1 s, 5 s).
 package app
 
 import (
@@ -18,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -209,4 +213,179 @@ func TestIntegrationTextTaskEndToEnd(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, stored[0].SizeBytes, int64(len(content)))
 	assert.Contains(t, string(content), "#", "a LinkedIn post carries hashtags")
+}
+
+// attemptRecorder wraps a handler and records the attempt and the time of
+// each call.
+type attemptRecorder struct {
+	h        task.Handler
+	mu       sync.Mutex
+	attempts []int
+	times    []time.Time
+}
+
+func (r *attemptRecorder) Handle(ctx context.Context, body []byte) ([]domain.ResultAsset, error) {
+	var m struct {
+		Attempt int `json:"attempt"`
+	}
+	_ = json.Unmarshal(body, &m)
+	r.mu.Lock()
+	r.attempts = append(r.attempts, m.Attempt)
+	r.times = append(r.times, time.Now())
+	r.mu.Unlock()
+	return r.h.Handle(ctx, body)
+}
+
+func (r *attemptRecorder) calls() ([]int, []time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]int(nil), r.attempts...), append([]time.Time(nil), r.times...)
+}
+
+// simulatedWorker starts the worker with the real text handler (dev stubs and
+// the simulator driven by control) and returns the recorder of its calls.
+func simulatedWorker(t *testing.T, cfg config.Config, conn *amqp.Connection, control string) *attemptRecorder {
+	t.Helper()
+	_, url := devStubs(t)
+	stubCfg := handlerConfig(t, url)
+	cfg.Services, cfg.LLM.SimControlFile = stubCfg.Services, stubCfg.LLM.SimControlFile
+	require.NoError(t, os.WriteFile(cfg.LLM.SimControlFile, []byte(control), 0o600))
+
+	handlers, err := newHandlers(cfg, quietLogger, nil)
+	require.NoError(t, err)
+	rec := &attemptRecorder{h: handlers[domain.TaskTypeText]}
+	handlers[domain.TaskTypeText] = rec
+	startWorker(t, cfg, conn, handlers)
+	return rec
+}
+
+// observerConn connects as the read-only observer of GW_TEST_OBSERVER_AMQP_URL
+// (read access to campaign.results and campaign.dead-letter); nil when unset.
+func observerConn(t *testing.T) *amqp.Connection {
+	t.Helper()
+	raw := os.Getenv("GW_TEST_OBSERVER_AMQP_URL")
+	if raw == "" {
+		return nil
+	}
+	conn, err := messaging.Dial(context.Background(), messaging.DialConfig{
+		URL: raw, Heartbeat: 10 * time.Second, ConnectTimeout: 5 * time.Second, Name: "integration-test-observer",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// takeMessages gets every message of queue (dev broker only: the others are
+// consumed too) and returns the bodies of those about taskID, in order.
+func takeMessages(t *testing.T, conn *amqp.Connection, queue, taskID string) []map[string]any {
+	t.Helper()
+	ch, err := conn.Channel()
+	require.NoError(t, err)
+	defer func() { _ = ch.Close() }()
+	var out []map[string]any
+	for {
+		d, ok, err := ch.Get(queue, false)
+		require.NoError(t, err)
+		if !ok {
+			return out
+		}
+		require.NoError(t, d.Ack(false))
+		var m map[string]any
+		if json.Unmarshal(d.Body, &m) == nil && m["taskId"] == taskID {
+			out = append(out, m)
+		}
+	}
+}
+
+// Step 3.2: a provider that always answers 5xx → exactly 4 attempts, each one
+// coming back through campaign.generation after its retry delay, 4
+// task.started, 1 task.failed (retries exhausted), 1 message in the DLQ.
+func TestIntegrationRetriesThenDeadLetters(t *testing.T) {
+	cfg := testConfig(t)
+	conn := dialTest(t, cfg)
+	observer := observerConn(t)
+	rec := simulatedWorker(t, cfg, conn, `{"latencyMs": [0, 0], "errorRate": 1, "errorType": "5xx"}`)
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	results, _ := queueStats(t, conn, messaging.QueueResults)
+	dead, _ := queueStats(t, conn, deadLetterQueue)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+
+	require.Eventually(t, func() bool {
+		r, _ := queueStats(t, conn, messaging.QueueResults)
+		d, _ := queueStats(t, conn, deadLetterQueue)
+		return r == results+domain.MaxAttempts+1 && d == dead+1
+	}, 30*time.Second, 100*time.Millisecond, "4 task.started + 1 task.failed published, the task dead-lettered")
+	assert.Never(t, func() bool {
+		attempts, _ := rec.calls()
+		return len(attempts) > domain.MaxAttempts
+	}, time.Second, 100*time.Millisecond, "no fifth attempt")
+
+	attempts, times := rec.calls()
+	require.Equal(t, []int{1, 2, 3, 4}, attempts)
+	// Each retry waited in its retry queue (demo TTLs 167 ms, 1 s, 5 s) before
+	// coming back to campaign.generation, the only queue the handler reads.
+	for i, least := range []time.Duration{150 * time.Millisecond, 900 * time.Millisecond, 4500 * time.Millisecond} {
+		assert.GreaterOrEqual(t, times[i+1].Sub(times[i]), least, "wait before attempt %d", i+2)
+	}
+
+	if observer == nil {
+		t.Log("GW_TEST_OBSERVER_AMQP_URL not set: result messages checked by count only")
+		return
+	}
+	msgs := takeMessages(t, observer, messaging.QueueResults, taskID)
+	require.Len(t, msgs, domain.MaxAttempts+1)
+	for i, m := range msgs[:domain.MaxAttempts] {
+		assert.Equal(t, domain.MessageTypeStarted, m["messageType"])
+		assert.InDelta(t, i+1, m["attempt"], 0)
+	}
+	failed := msgs[domain.MaxAttempts]
+	assert.Equal(t, domain.MessageTypeFailed, failed["messageType"])
+	assert.InDelta(t, domain.MaxAttempts, failed["attempt"], 0)
+	errObj := failed["error"].(map[string]any)
+	assert.Equal(t, string(domain.CodeAIProviderUnavailable), errObj["code"])
+	assert.Equal(t, true, errObj["retryable"])
+	assert.Equal(t, true, errObj["retriesExhausted"])
+
+	deadMsgs := takeMessages(t, observer, deadLetterQueue, taskID)
+	require.Len(t, deadMsgs, 1)
+	assert.InDelta(t, domain.MaxAttempts, deadMsgs[0]["attempt"], 0, "the last attempt is dead-lettered")
+}
+
+// Step 3.2: a rejected request is not retried: 1 attempt, task.started +
+// task.failed, 1 message in the DLQ.
+func TestIntegrationRejectedFailsAtOnce(t *testing.T) {
+	cfg := testConfig(t)
+	conn := dialTest(t, cfg)
+	observer := observerConn(t)
+	rec := simulatedWorker(t, cfg, conn, `{"latencyMs": [0, 0], "errorRate": 1, "errorType": "rejected"}`)
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	results, _ := queueStats(t, conn, messaging.QueueResults)
+	dead, _ := queueStats(t, conn, deadLetterQueue)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+
+	require.Eventually(t, func() bool {
+		r, _ := queueStats(t, conn, messaging.QueueResults)
+		d, _ := queueStats(t, conn, deadLetterQueue)
+		return r == results+2 && d == dead+1
+	}, 15*time.Second, 100*time.Millisecond, "task.started + task.failed published, the task dead-lettered")
+	assert.Never(t, func() bool {
+		attempts, _ := rec.calls()
+		return len(attempts) > 1
+	}, 1500*time.Millisecond, 100*time.Millisecond, "no retry")
+	attempts, _ := rec.calls()
+	assert.Equal(t, []int{1}, attempts)
+
+	if observer == nil {
+		return
+	}
+	msgs := takeMessages(t, observer, messaging.QueueResults, taskID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, domain.MessageTypeStarted, msgs[0]["messageType"])
+	assert.Equal(t, domain.MessageTypeFailed, msgs[1]["messageType"])
+	errObj := msgs[1]["error"].(map[string]any)
+	assert.Equal(t, string(domain.CodeAIProviderRejected), errObj["code"])
+	assert.Equal(t, false, errObj["retriesExhausted"])
+	assert.Len(t, takeMessages(t, observer, deadLetterQueue, taskID), 1)
 }

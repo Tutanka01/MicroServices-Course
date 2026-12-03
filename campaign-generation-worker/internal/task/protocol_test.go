@@ -355,10 +355,12 @@ func TestResultPublishFailureRequeuesThenReplays(t *testing.T) {
 	body := taskBody(t, 1, 1)
 	e.pub.failResults = 1000 // started and succeeded both fail during the budget
 
+	start := time.Now()
 	out, ack := e.deliver(context.Background(), body)
 	assert.Equal(t, task.OutcomeRequeued, out)
 	assert.Equal(t, 1, ack.requeues)
 	assert.Zero(t, ack.acks, "never ack without a confirmed outcome")
+	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond, "requeued only once the publish budget is spent")
 
 	e.pub.failResults = 0
 	out, ack = e.deliver(context.Background(), body)
@@ -591,6 +593,25 @@ type observed struct {
 type recordingObserver struct {
 	mu    sync.Mutex
 	calls []observed
+	// ended lists the attempts reported by TaskEnded; publishFailures counts
+	// PublishFailed by kind. They are kept out of calls.
+	ended           []int
+	publishFailures map[string]int
+}
+
+func (o *recordingObserver) TaskEnded(_ domain.TaskType, attempt int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.ended = append(o.ended, attempt)
+}
+
+func (o *recordingObserver) PublishFailed(kind string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.publishFailures == nil {
+		o.publishFailures = map[string]int{}
+	}
+	o.publishFailures[kind]++
 }
 
 func (o *recordingObserver) add(c observed) {
@@ -698,6 +719,27 @@ func TestObserver(t *testing.T) {
 		e.deliver(context.Background(), body)
 		assert.Equal(t, []observed{done(text, task.OutcomeFailed, domain.CodeInternalError)}, e.obs.take())
 	})
+}
+
+// TaskEnded reports the attempt of each new final outcome, never a replay;
+// PublishFailed counts each publish the broker refused, by kind.
+func TestObserverAttemptsAndPublishFailures(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeAIProviderUnavailable))
+	_, _ = e.deliver(context.Background(), taskBody(t, 1, 3))
+	assert.Empty(t, e.obs.ended, "a retry does not end the run")
+
+	body := taskBody(t, 1, domain.MaxAttempts)
+	_, _ = e.deliver(context.Background(), body)
+	_, _ = e.deliver(context.Background(), body) // replay
+	assert.Equal(t, []int{domain.MaxAttempts}, e.obs.ended)
+
+	e2 := newEnv(t, "", failWith(domain.CodeAIProviderTimeout))
+	e2.pub.failResults, e2.pub.failRetries = 1, 1000
+	out, _ := e2.deliver(context.Background(), taskBody(t, 1, 1))
+	require.Equal(t, task.OutcomeRequeued, out)
+	assert.Equal(t, 1, e2.obs.publishFailures[task.PublishStarted])
+	assert.Positive(t, e2.obs.publishFailures[task.PublishRetry])
+	assert.Zero(t, e2.obs.publishFailures[task.PublishResult])
 }
 
 // A panic in the protocol itself (here: a nil Acknowledger) still reports the

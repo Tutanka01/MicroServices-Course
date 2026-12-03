@@ -338,6 +338,7 @@ func (p *Processor) finish(ctx context.Context, d Delivery, e domain.Envelope, r
 	if err := p.cfg.Log.RecordFinal(ctx, e.TaskID, e.Run, e.Attempt, state, body); err != nil {
 		return p.recordFailed(ctx, d, e, err)
 	}
+	p.cfg.Observer.TaskEnded(e.TaskType, e.Attempt)
 
 	if !p.publishResult(ctx, e, r.MessageID, body) {
 		p.settle(d, false, true)
@@ -391,7 +392,7 @@ func (p *Processor) replay(ctx context.Context, d Delivery, entry domain.LogEntr
 		return OutcomeRequeued
 	}
 	m := Message{MessageID: head.MessageID, CorrelationID: head.CorrelationID, Body: entry.Result}
-	if !p.publishWithRetry(ctx, "result", func(ctx context.Context) error { return p.cfg.Publisher.PublishResult(ctx, m) }) {
+	if !p.publishWithRetry(ctx, PublishResult, func(ctx context.Context) error { return p.cfg.Publisher.PublishResult(ctx, m) }) {
 		p.settle(d, false, true)
 		return OutcomeRequeued
 	}
@@ -442,7 +443,7 @@ func (p *Processor) publishCopy(ctx context.Context, d Delivery, e domain.Envelo
 		logging.FromContext(ctx).Error("cannot build task copy", logging.Err(err))
 		return false
 	}
-	return p.publishWithRetry(ctx, "retry", func(ctx context.Context) error {
+	return p.publishWithRetry(ctx, PublishRetry, func(ctx context.Context) error {
 		return p.cfg.Publisher.PublishRetry(ctx, m, r)
 	})
 }
@@ -478,6 +479,7 @@ func (p *Processor) publishStarted(ctx context.Context, e domain.Envelope) {
 		err = p.cfg.Publisher.PublishResult(pctx, Message{MessageID: r.MessageID, CorrelationID: e.CorrelationID, Body: body})
 	}
 	if err != nil {
+		p.cfg.Observer.PublishFailed(PublishStarted)
 		logging.FromContext(ctx).Warn("cannot publish task.started", logging.Event("publish_failed"), logging.Err(err))
 		return
 	}
@@ -486,11 +488,19 @@ func (p *Processor) publishStarted(ctx context.Context, e domain.Envelope) {
 
 func (p *Processor) publishResult(ctx context.Context, e domain.Envelope, id string, body []byte) bool {
 	m := Message{MessageID: id, CorrelationID: e.CorrelationID, Body: body}
-	return p.publishWithRetry(ctx, "result", func(ctx context.Context) error { return p.cfg.Publisher.PublishResult(ctx, m) })
+	return p.publishWithRetry(ctx, PublishResult, func(ctx context.Context) error { return p.cfg.Publisher.PublishResult(ctx, m) })
 }
 
-// publishWithRetry retries publish with backoff for at most PublishRetryBudget.
-// It reports whether the broker confirmed the message.
+// publishWithRetry retries publish with backoff for at most PublishRetryBudget
+// (§4.1 step 6: nack from the broker, confirm timeout, unroutable message,
+// closed channel, full queue with reject-publish). It reports whether the
+// broker confirmed the message.
+//
+// When it gives up, the caller requeues the delivery: it is never acked
+// without a confirmed outcome. The budget spent here is also the wait before
+// that requeue, so a broker that keeps refusing costs one redelivery per
+// budget, not a busy loop. The task log makes the redelivery cheap: a
+// recorded final result or retry is published again without running the task.
 func (p *Processor) publishWithRetry(ctx context.Context, kind string, publish func(context.Context) error) bool {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.PublishRetryBudget)
 	defer cancel()
@@ -500,6 +510,7 @@ func (p *Processor) publishWithRetry(ctx context.Context, kind string, publish f
 		if err == nil {
 			return true
 		}
+		p.cfg.Observer.PublishFailed(kind)
 		logging.FromContext(ctx).Warn("publish failed", logging.Event("publish_failed"),
 			slog.String("kind", kind), logging.Err(err))
 		t := time.NewTimer(backoff)
