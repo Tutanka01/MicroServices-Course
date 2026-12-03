@@ -9,7 +9,9 @@
       "name": "admin",
       "password_hash": "4EGrPFDNwTT8NhTyjipXBz8zjKaPNSVRGhbzyFPt7rhXx6a5",
       "hashing_algorithm": "rabbit_password_hashing_sha256",
-      "tags": ["administrator"]
+      "tags": [
+        "administrator"
+      ]
     },
     {
       "name": "generation-worker",
@@ -52,6 +54,15 @@
       "name": "campaign.retry",
       "vhost": "/",
       "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "campaign.results",
+      "vhost": "/",
+      "type": "fanout",
       "durable": true,
       "auto_delete": false,
       "internal": false,
@@ -196,6 +207,14 @@
         "x-match": "all",
         "retry-delay": "300s"
       }
+    },
+    {
+      "source": "campaign.results",
+      "vhost": "/",
+      "destination": "campaign.results",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
     }
   ]
 }
