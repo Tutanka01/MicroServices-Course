@@ -29,9 +29,11 @@ make check    # fmt, vet, lint, tests, secret scan: run it before every commit
 ## Configuration
 
 Everything comes from `FS_*` environment variables. `.env.example` lists all of them with
-their defaults; copy it to `.env` (git-ignored) and fill the four required values:
-`FS_MINIO_ACCESS_KEY`, `FS_MINIO_SECRET_KEY`, `FS_JWT_PUBLIC_KEY_PATH` and
-`FS_DOWNLOAD_TOKEN_SECRET` (at least 32 bytes: `openssl rand -base64 48`).
+their defaults; copy it to `.env` (git-ignored) and fill the required values:
+`FS_MINIO_ACCESS_KEY`, `FS_MINIO_SECRET_KEY` and `FS_DOWNLOAD_TOKEN_SECRET` (at least 32 bytes:
+`openssl rand -base64 48`). `FS_JWT_PUBLIC_KEY_PATH` is also required; its example value is
+`/run/keys/jwt_public.pem`, the path where docker compose mounts the shared auth public key
+read-only. Change it when you run outside compose.
 
 The service refuses to start, with a message naming each bad variable, when a value is
 missing or invalid (unknown log level, short secret, `FS_PENDING_TIMEOUT` not above the

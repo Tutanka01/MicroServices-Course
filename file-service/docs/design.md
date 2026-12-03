@@ -249,7 +249,7 @@ Logos are kept until the company is closed. A replaced logo is not deleted (smal
 | `FS_MINIO_ACCESS_KEY` / `FS_MINIO_SECRET_KEY` | required | from `.env` | secrets |
 | `FS_MINIO_BUCKET` | `brightfield-files` | | |
 | `FS_MINIO_USE_TLS` | `false` | | internal network |
-| `FS_JWT_PUBLIC_KEY_PATH` | required | mounted read-only | auth public key (PEM) |
+| `FS_JWT_PUBLIC_KEY_PATH` | required | `/run/keys/jwt_public.pem`, mounted read-only | auth public key (PEM), same file for all services |
 | `FS_DOWNLOAD_TOKEN_SECRET` | required, ≥ 32 bytes | from `.env` | secret, File Service only |
 | `FS_DOWNLOAD_LINK_TTL` | `15m` | `15m` | not scaled (D17) |
 | `FS_RETENTION` | `720h` (30 days) | `12h` | BR8 |
@@ -279,12 +279,12 @@ Please answer in the team channel or on this file; we log every answer in our im
   still used? There is no `kind` for analysis results today.
 - Please forward your 11 earlier File Service questions so we answer each one.
 
-**analysis-worker (Alfredo)**
-- Read the brief with `GET /internal/v1/files/{briefFileId}/content?companyId=…`; stream it to a
-  temp file before parsing; check `X-Company-Id` (and `X-Campaign-Id`) against the task.
-- `consumer.py` mentions "persist to File Service": with CM-D6 the summary goes in
-  `campaign.results`, so nothing is stored here. Confirm, or tell us what you need to store (a new
-  `kind` would be needed).
+**analysis-worker (Alfredo)** — agreed 2026-12-03
+- Reads the brief with `GET /internal/v1/files/{briefFileId}/content?companyId=…`, streamed.
+  Please check `X-Company-Id` (and `X-Campaign-Id`) against the task.
+- Uploads nothing to the File Service: following CM-D6, the summary travels only in the
+  `campaign.task.succeeded` message. This waits for the campaign-manager answer about
+  `briefs.analysis_file_id`.
 
 **generation-worker**
 - Switch uploads from multipart to **raw body** (D3); send `X-Content-SHA256`; check the echoed
@@ -294,22 +294,30 @@ Please answer in the team channel or on this file; we log every answer in our im
 - `image/webp` is an allowed asset type: the ZIP extension allow-list (§5.7 of your plan) has no
   `.webp` entry yet.
 
-**media-worker (Laila)**
-- Upload with `POST /internal/v1/files?companyId&kind=asset&campaignId&taskId&run` (raw body); one
-  file per `(taskId, run)`; a retry of the same run returns the same `fileId`.
-- Confirm the types (`image/png`, `image/jpeg`, `image/webp`, `video/mp4`) and the 100 MiB limit:
-  is a generated video ever bigger? Put `contentType` and `sizeBytes` in your results (the ZIP needs them).
+**media-worker (Laila)** — agreed 2026-12-03
+- Uploads with `POST /internal/v1/files?companyId&kind=asset&campaignId&taskId&run`: raw body (not
+  multipart), headers `Content-Type`, `Content-Length` and `X-Content-SHA256`. One file per
+  `(taskId, run)`; a retry of the same run returns the same `fileId` (`200` replay, `201` new).
+- Types `image/png`, `image/jpeg`, `image/webp`, `video/mp4`; limit 100 MiB, checked by the
+  media-worker before the upload.
+- Copies `contentType` and `sizeBytes` from our answer into its result message (the ZIP needs them).
+- No maximum video duration here: the File Service only checks size and type (magic bytes) and
+  never decodes media. A duration limit, if any, belongs to the media-worker.
 
-**auth-company**
-- On `PUT /company/profile` with a `logoFileId`: call `GET /internal/v1/files/{logoFileId}?companyId=…`
-  and reject the request if it is `404` or `kind != "logo"`.
-- On company closure: call `DELETE /internal/v1/companies/{companyId}/files` (idempotent). Confirm
-  that auth-company triggers closure.
+**auth-company** — agreed 2026-12-03
+- On `PUT /api/v1/company/profile` with a `logoFileId`: calls
+  `GET /internal/v1/files/{logoFileId}?companyId=<companyId of the JWT>` and accepts only `200`
+  with `kind == "logo"`. `404` or another kind → `400 VALIDATION_ERROR`, without saying whether the
+  file exists elsewhere. `503` or timeout → `503`, nothing saved.
+- Company closure: auth-company will call `DELETE /internal/v1/companies/{companyId}/files`
+  (idempotent). Its closure endpoint is not in the SAD yet, so this call is out of the MVP on its
+  side. Our endpoint stays.
 - JWT contract: we implement §6 as written (RS256, `iss`, `aud`, `kid`, platform company → 401,
-  404 for another company). Our key path variable is `FS_JWT_PUBLIC_KEY_PATH` (service prefix);
-  the file is the same PEM.
+  404 for another company). Each service keeps its own variable prefix, so ours stays
+  `FS_JWT_PUBLIC_KEY_PATH`. All services read the same PEM file, mounted read-only by docker
+  compose at `/run/keys/jwt_public.pem`.
 
-**frontend**
+**frontend** (no written answer yet; its branch already sends the logo as a raw body)
 - Logo: `POST /api/v1/files/logos?filename=<name>` with `fetch`, `body: file` (the `File` object,
   **not `FormData`**), `Content-Type: file.type`, `Authorization: Bearer …`; then `PUT /company/profile`
   with `logoFileId`. Accept only PNG/JPEG ≤ 2 MiB client-side to avoid useless uploads.
