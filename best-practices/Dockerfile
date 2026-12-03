@@ -20,8 +20,12 @@ RUN useradd --create-home appuser \
 # Where the database lives inside the container (a Docker volume is mounted on /data)
 ENV DATABASE_PATH=/data/knowledge_db.sqlite3
 
-# Copy only the service code
+# Poller: list of public sources (inside the image) and demo interval (1 day / 60 = 1440 s)
+ENV SOURCES_PATH=/app/config/sources.json     POLL_INTERVAL_SECONDS=1440
+
+# Copy only the service code and the list of sources
 COPY app ./app
+COPY config ./config
 
 USER appuser
 

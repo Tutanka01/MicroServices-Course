@@ -70,6 +70,8 @@ def client(tmp_path, monkeypatch, key_pair):
     public_key_path.write_bytes(public_pem)
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test.sqlite3"))
     monkeypatch.setenv("JWT_PUBLIC_KEY_PATH", str(public_key_path))
+    # The tests call the poller themselves, with fake pages (no real downloads)
+    monkeypatch.setenv("POLLER_ENABLED", "false")
     with TestClient(app) as test_client:
         yield test_client
 

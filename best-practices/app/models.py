@@ -87,3 +87,23 @@ class VersionSummary(BaseModel):
     changeNote: str
     publishedAt: str
     active: bool
+
+
+class ChangeStatus(StrEnum):
+    """PENDING = the admin has not published a new version of that channel since the change."""
+
+    PENDING = "PENDING"
+    REVIEWED = "REVIEWED"
+
+
+class DetectedChange(BaseModel):
+    """A change the poller found in a public source of a channel."""
+
+    id: int
+    channel: Channel
+    sourceUrl: str
+    oldHash: str
+    newHash: str
+    detectedAt: str
+    status: ChangeStatus
+    reviewedInVersion: str | None = None
