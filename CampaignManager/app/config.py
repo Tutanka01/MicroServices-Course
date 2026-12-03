@@ -30,8 +30,11 @@ class Settings(BaseSettings):
     # Storage (ADR-03: one SQLite file per service, WAL mode)
     database_url: str = "sqlite+aiosqlite:///./data/campaign.db"
 
-    # Messaging (credentials are provided through the URL in .env)
+    # Messaging (credentials are provided through the URL in .env). An empty URL turns
+    # messaging off: the API still starts, which is only meant for tests and local work.
     rabbitmq_url: str = "amqp://localhost:5672/"
+    rabbitmq_connect_timeout_s: float = Field(default=5.0, gt=0)
+    rabbitmq_reconnect_interval_s: float = Field(default=2.0, gt=0)
 
     # Internal services (Docker Compose DNS names, port 8080)
     auth_base_url: str = "http://auth-company:8080"

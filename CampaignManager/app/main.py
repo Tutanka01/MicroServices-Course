@@ -1,6 +1,7 @@
 """Application entry point of the Campaign Manager service."""
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from app.core.logging import configure_logging
 from app.core.metrics import MetricsMiddleware
 from app.core.security import load_public_key
 from app.db.database import create_engine, db_ready_check, init_db
+from app.messaging.broker import Broker
 
 API_PREFIX = "/api/v1"
 
@@ -31,10 +33,7 @@ log = structlog.get_logger()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Open and close shared resources (database, broker, background loops).
-
-    The broker and background loops are added in later commits.
-    """
+    """Open and close shared resources (database, clients, broker, background loops)."""
     settings: Settings = app.state.settings
     if load_public_key(settings.jwt_public_key, settings.jwt_public_key_path) is None:
         log.warning("jwt_public_key_not_configured")  # every authenticated request will get 401
@@ -55,6 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.auth_client = AuthClient(settings.auth_base_url, *timeouts)
     app.state.guidelines_client = GuidelinesClient(settings.guidelines_base_url, *timeouts)
     stop = asyncio.Event()
+    app.state.broker = broker = _start_broker(app, settings, stop)
     app.state.maintenance_task = asyncio.create_task(
         maintenance_loop(app.state.sessionmaker, settings, stop)
     )
@@ -63,9 +63,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         stop.set()
         await app.state.maintenance_task
+        if broker is not None:
+            app.state.broker_task.cancel()  # do not wait for a connect attempt in progress
+            with contextlib.suppress(asyncio.CancelledError):
+                await app.state.broker_task
+            await broker.close()
         for name in ("files_client", "auth_client", "guidelines_client"):
             await getattr(app.state, name).aclose()
         await engine.dispose()
+
+
+def _start_broker(app: FastAPI, settings: Settings, stop: asyncio.Event) -> Broker | None:
+    """Connect to RabbitMQ in the background, so startup never waits for the broker."""
+    if not settings.rabbitmq_url:
+        log.warning("rabbitmq_not_configured")  # nothing can be published or consumed
+        return None
+    broker = Broker(
+        settings.rabbitmq_url,
+        settings.rabbitmq_connect_timeout_s,
+        settings.rabbitmq_reconnect_interval_s,
+    )
+    health.add_readiness_check(app, "rabbitmq", broker.ready_check)
+    app.state.broker_task = asyncio.create_task(broker.connect_until_ready(stop))
+    return broker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
