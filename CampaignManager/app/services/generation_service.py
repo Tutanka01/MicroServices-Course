@@ -109,3 +109,30 @@ async def get_job(
 def is_asset(task: Task) -> bool:
     """Packaging is not an asset: it is not counted in the progress."""
     return task.task_type != TaskType.PACKAGING
+
+
+FINISHED_WITH_PACKAGE = (JobStatus.SUCCEEDED.value, JobStatus.PARTIALLY_SUCCEEDED.value)
+
+
+async def package_job(
+    session: AsyncSession, campaign_id: str, company_id: str, job_id: str | None = None
+) -> tuple[Job, list[Task]]:
+    """The finished job whose package is delivered (D4): the given one, else the latest.
+
+    No package yet, unknown job and other company all answer 404 (S1).
+    """
+    query = select(Job).where(
+        Job.campaign_id == campaign_id,
+        Job.company_id == company_id,
+        Job.status.in_(FINISHED_WITH_PACKAGE),
+        Job.package_file_id.is_not(None),
+    )
+    if job_id is not None:
+        query = query.where(Job.id == job_id)
+    job = await session.scalar(
+        query.order_by(Job.finished_at.desc(), Job.created_at.desc()).limit(1)
+    )
+    if job is None:
+        raise NotFoundError("No package available for this campaign.")
+    _, tasks = await get_job(session, campaign_id, job.id, company_id)
+    return job, tasks
