@@ -12,8 +12,9 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
 DEV_ENV     := deploy/minio/dev.env
 DEV_COMPOSE := docker compose --env-file $(DEV_ENV) -f docker-compose.dev.yml
 DEV_KEYS    := data/dev
+IMAGE       ?= file-service:dev
 
-.PHONY: help build run run-dev dev-keys test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run run-dev dev-keys docker-build test test-integration cover dev-env dev-up dev-service dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -57,15 +58,23 @@ $(DEV_ENV):
 
 # `up --wait` counts the one-shot minio-init as failed once it exits, even with
 # code 0: wait for MinIO, then run the init in the foreground (exit code checked).
-dev-up: $(DEV_ENV) ## Start the dev stack (MinIO + bucket, encryption, service user)
+dev-up: dev-env ## Start the dev stack (MinIO + bucket, encryption, service user)
 	$(DEV_COMPOSE) up -d --wait minio
 	$(DEV_COMPOSE) run --rm minio-init
 
-dev-down: $(DEV_ENV) ## Stop the dev stack and remove its containers (keeps data)
-	$(DEV_COMPOSE) down
+docker-build: ## Build the container image (IMAGE=file-service:dev)
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) -t $(IMAGE) .
 
-dev-clean: $(DEV_ENV) ## Stop the dev stack and delete its MinIO data volume
-	$(DEV_COMPOSE) down --volumes
+# The services are named, so the one-shot minio-init is not waited for (see dev-up).
+dev-service: dev-up dev-keys ## Start two replicas of the service behind a gateway (http://127.0.0.1:8088)
+	FS_VERSION=$(VERSION) FS_COMMIT=$(COMMIT) $(DEV_COMPOSE) --profile service up -d --build --wait \
+		--scale file-service=2 file-service gateway
+
+dev-down: dev-env ## Stop the dev stack (service included) and remove its containers (keeps data)
+	$(DEV_COMPOSE) --profile service down
+
+dev-clean: dev-env ## Stop the dev stack and delete its volumes (MinIO data, file database)
+	$(DEV_COMPOSE) --profile service down --volumes
 
 cover: ## Run unit tests and print the coverage per function
 	go test -count=1 -coverprofile=coverage.out ./...

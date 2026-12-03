@@ -28,4 +28,6 @@ mkdir -p "$dir"
 # 3072 bits, like the auth service (JWT_CONTRACT.md §1).
 openssl genrsa -out "$private" 3072 2>/dev/null
 openssl rsa -in "$private" -pubout -out "$public" 2>/dev/null
+# The public key is mounted into the container, which runs as another user.
+chmod 644 "$public"
 echo "wrote $private and $public (content not shown)"
