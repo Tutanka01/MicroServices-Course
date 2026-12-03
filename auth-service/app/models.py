@@ -106,3 +106,11 @@ class BrandProfileUpdate(BaseModel):
     mission: LongText = ""
     vision: LongText = ""
     background: LongText = ""
+
+
+
+
+class InternalBrandProfileResponse(BrandProfileResponse):
+    """A brand profile version for other services. current = false when a newer version exists."""
+
+    current: bool

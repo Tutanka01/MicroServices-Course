@@ -4,7 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Path, Query, Request
 
 from app.auth import MARKETING_USER, CurrentUser, require_roles
 from app.config import load_settings
@@ -14,13 +14,16 @@ from app.db import (
     create_profile_version,
     find_user_by_email,
     get_current_profile,
+    get_profile_version,
     init_db,
 )
 from app.errors import ApiError, register_error_handlers
 from app.files import LogoCheck, check_logo
+from app.internal import internal_only
 from app.models import (
     BrandProfileResponse,
     BrandProfileUpdate,
+    InternalBrandProfileResponse,
     LoginRequest,
     LoginResponse,
     PublicKeyResponse,
@@ -102,7 +105,7 @@ def login(body: LoginRequest, request: Request) -> LoginResponse:
     return LoginResponse(accessToken=token, expiresIn=int(TOKEN_LIFETIME.total_seconds()))
 
 
-@app.get("/internal/v1/auth/public-key", tags=["internal"])
+@app.get("/internal/v1/auth/public-key", tags=["internal"], dependencies=[Depends(internal_only)])
 def get_public_key(request: Request) -> PublicKeyResponse:
     """getPublicKey() of IAuth: the key that checks the tokens (it is not secret)."""
     return PublicKeyResponse(kid=KEY_ID, algorithm=ALGORITHM, publicKeyPem=request.app.state.public_key)
@@ -154,3 +157,31 @@ def update_company_profile(
             raise ApiError(503, "SERVICE_UNAVAILABLE", "The logo cannot be checked right now. Try again later.")
     row = create_profile_version(settings.database_path, user.company_id, body.model_dump(), user.user_id)
     return to_profile_response(row)
+
+
+
+
+# Same id format as the File Service accepts (UUIDs fit)
+COMPANY_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+BRAND_VERSION_PATTERN = r"^brand_v[1-9][0-9]*$"
+
+
+@app.get(
+    "/internal/v1/companies/{companyId}/profile",
+    tags=["internal"],
+    dependencies=[Depends(internal_only)],
+)
+def get_company_profile_internal(
+    companyId: Annotated[str, Path(pattern=COMPANY_ID_PATTERN)],
+    version: Annotated[str | None, Query(pattern=BRAND_VERSION_PATTERN)] = None,
+) -> InternalBrandProfileResponse:
+    """getCompanyProfile() of IAuth, for the workers: one profile version, the current one by default.
+
+    Old versions are always returned (current = false): a campaign keeps the version it started with (BR5).
+    """
+    settings = load_settings()
+    row = get_profile_version(settings.database_path, companyId, version)
+    if row is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "Brand profile not found.")
+    profile = to_profile_response(row)
+    return InternalBrandProfileResponse(**profile.model_dump(), current=bool(row["is_current"]))

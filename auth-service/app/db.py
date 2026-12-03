@@ -194,3 +194,22 @@ def create_profile_version(database_path: str, company_id: str, profile: dict, u
     finally:
         connection.close()
     return get_current_profile(database_path, company_id)
+
+
+
+
+def get_profile_version(database_path: str, company_id: str, version: str | None) -> dict | None:
+    """Return one brand profile version of a company (the current one when version is None), or None."""
+    query = (
+        "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+        "created_at, is_current FROM brand_profile_versions WHERE company_id = ? AND "
+    )
+    connection = connect(database_path)
+    try:
+        if version is None:
+            row = connection.execute(query + "is_current = 1", (company_id,)).fetchone()
+        else:
+            row = connection.execute(query + "version = ?", (company_id, version)).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None
