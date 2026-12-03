@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import uuid
 
 import pytest
 from fastapi import FastAPI
@@ -10,36 +11,10 @@ from app.clients.auth import BrandProfile
 from app.config import Settings
 from app.core.errors import NotFoundError, ServiceUnavailableError
 from app.main import create_app
+from tests.utils.fakes import SUMMARY, FakeAuth, FakeGuidelines
 from tests.utils.tokens import COMPANY_ID, USER_ID, generate_keypair, make_token
 
 PRIVATE, PUBLIC = generate_keypair()
-COMPLETE = BrandProfile("brand_v3", "Acme", "file_logo", ["#112233"])
-SUMMARY = {"summary": "Launch of product X", "objectives": ["awareness"]}
-ACTIVE = {"LINKEDIN": "v2", "INSTAGRAM": "v1", "TIKTOK": "v4", "WEB": "v1"}
-
-
-class FakeAuth:
-    def __init__(self, profile: BrandProfile | None = COMPLETE, error: Exception | None = None):
-        self.profile, self.error = profile, error
-
-    async def get_brand_profile(self, company_id: str, version: str | None = None):
-        if self.error:
-            raise self.error
-        return self.profile
-
-    async def aclose(self) -> None:
-        pass
-
-
-class FakeGuidelines:
-    def __init__(self, active: dict[str, str] = ACTIVE):
-        self.active = active
-
-    async def get_active_versions(self) -> dict[str, str]:
-        return self.active
-
-    async def aclose(self) -> None:
-        pass
 
 
 @pytest.fixture
@@ -84,7 +59,8 @@ def _setup(app: FastAPI, client: TestClient, auth=None, guidelines=None) -> None
 
 def _generate(client: TestClient, campaign_id: str, body: dict | None = None, **auth):
     url = f"/api/v1/campaigns/{campaign_id}/generate"
-    return client.post(url, json=body or {"includeMedia": True}, headers=_auth(**auth))
+    headers = {**_auth(**auth), "Idempotency-Key": str(uuid.uuid4())}
+    return client.post(url, json=body or {"includeMedia": True}, headers=headers)
 
 
 def test_generate_creates_a_queued_job_with_pinned_versions(app: FastAPI) -> None:
@@ -134,7 +110,10 @@ def test_without_media_and_without_body_only_text_tasks(app: FastAPI) -> None:
         _setup(app, client)
         campaign_id = _campaign(client, ["LINKEDIN"])
         _brief(app, campaign_id)
-        response = client.post(f"/api/v1/campaigns/{campaign_id}/generate", headers=_auth())
+        response = client.post(
+            f"/api/v1/campaigns/{campaign_id}/generate",
+            headers={**_auth(), "Idempotency-Key": "k-no-body"},
+        )
 
     assert response.status_code == 202
     assert _sql(app, "SELECT count(*) FROM tasks")[0][0] == 2

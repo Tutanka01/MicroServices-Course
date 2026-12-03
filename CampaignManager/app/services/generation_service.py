@@ -32,7 +32,10 @@ async def create_job(
     user_id: str,
     include_media: bool,
 ) -> tuple[Job, list[Task]]:
-    """Check BR3, pin the brand profile and guideline versions (BR5), store job and tasks."""
+    """Check BR3, pin the brand profile and guideline versions (BR5), add job and tasks.
+
+    Nothing is committed here: the caller commits job, tasks and idempotency key together.
+    """
     company_id = campaign.company_id
 
     # BR3: the latest brief must be analysed. Local check first, before any network call.
@@ -80,5 +83,5 @@ async def create_job(
         for planned in build_plan(campaign.channels, include_media)
     ]
     session.add_all(tasks)
-    await session.commit()  # job and tasks in one transaction
+    await session.flush()
     return job, tasks
