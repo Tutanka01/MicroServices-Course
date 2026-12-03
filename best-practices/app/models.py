@@ -1,8 +1,9 @@
 """Data shapes of the API: allowed channels, asset kinds and response bodies."""
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class Channel(StrEnum):
@@ -64,3 +65,25 @@ class ActiveVersion(BaseModel):
 
     channel: Channel
     version: str
+
+
+RuleText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class GuidelinePublish(BaseModel):
+    """Body of PUT /api/v1/admin/guidelines/{channel}: the full content of the next version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rules: Annotated[list[RuleText], Field(min_length=1, max_length=30)]
+    formatSpecifications: dict[AssetKind, FormatSpec]
+    changeNote: RuleText
+
+
+class VersionSummary(BaseModel):
+    """One line of the version history of a channel."""
+
+    version: str
+    changeNote: str
+    publishedAt: str
+    active: bool

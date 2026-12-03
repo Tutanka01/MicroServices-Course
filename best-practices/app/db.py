@@ -1,6 +1,7 @@
 """Access to the SQLite database of the service (knowledge_db)."""
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Tables of the database. "IF NOT EXISTS" makes it safe to run on every startup.
@@ -70,5 +71,63 @@ def get_active_versions(database_path: str) -> list[sqlite3.Row]:
         return connection.execute(
             "SELECT channel, version FROM guideline_versions WHERE is_active = 1 ORDER BY channel"
         ).fetchall()
+    finally:
+        connection.close()
+
+
+def list_versions(database_path: str, channel: str) -> list[sqlite3.Row]:
+    """All the versions of a channel, newest first."""
+    connection = connect(database_path)
+    try:
+        return connection.execute(
+            "SELECT version, change_note, published_at, is_active FROM guideline_versions "
+            "WHERE channel = ? ORDER BY version_number DESC",
+            (channel,),
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def publish_version(
+    database_path: str, channel: str, rules: str, format_specifications: str, change_note: str, published_by: str
+) -> sqlite3.Row:
+    """Save the next version of a channel (v2, v3...) and make it the active one.
+
+    Old versions are never changed or deleted: a running campaign keeps its pinned version (BR5).
+    """
+    connection = connect(database_path)
+    connection.isolation_level = None  # we open and close the transaction ourselves
+    try:
+        # IMMEDIATE = take the write lock now, so two publishes cannot read the same last number
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            last_number = connection.execute(
+                "SELECT MAX(version_number) FROM guideline_versions WHERE channel = ?", (channel,)
+            ).fetchone()[0] or 0
+            number = last_number + 1
+            connection.execute(
+                "UPDATE guideline_versions SET is_active = 0 WHERE channel = ? AND is_active = 1", (channel,)
+            )
+            connection.execute(
+                "INSERT INTO guideline_versions (channel, version, version_number, rules, format_specifications, "
+                "change_note, published_by, published_at, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                (
+                    channel,
+                    f"v{number}",
+                    number,
+                    rules,
+                    format_specifications,
+                    change_note,
+                    published_by,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                ),
+            )
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")  # all or nothing
+            raise
+        return connection.execute(
+            "SELECT * FROM guideline_versions WHERE channel = ? AND version_number = ?", (channel, number)
+        ).fetchone()
     finally:
         connection.close()
