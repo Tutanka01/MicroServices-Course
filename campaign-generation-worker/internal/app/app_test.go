@@ -2,16 +2,24 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/client"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/devstubs"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
 )
 
 func example(t *testing.T, name string) []byte {
@@ -21,22 +29,143 @@ func example(t *testing.T, name string) []byte {
 	return raw
 }
 
-func TestDefaultHandlers(t *testing.T) {
-	h := DefaultHandlers()
+// handlerConfig is a configuration whose internal services are the dev stubs
+// at stubURL, with a simulator that answers at once.
+func handlerConfig(t *testing.T, stubURL string) config.Config {
+	t.Helper()
+	control := filepath.Join(t.TempDir(), "sim-control.json")
+	require.NoError(t, os.WriteFile(control, []byte(`{"latencyMs": [0, 0]}`), 0o600))
+	cfg, err := config.LoadFrom(map[string]string{
+		"GW_AMQP_USER":          "generation-worker",
+		"GW_AMQP_PASSWORD":      "amqp-pass-0123456789",
+		"GW_BEST_PRACTICES_URL": stubURL,
+		"GW_AUTH_COMPANY_URL":   stubURL,
+		"GW_FILE_SERVICE_URL":   stubURL,
+		"GW_SIM_CONTROL_FILE":   control,
+	})
+	require.NoError(t, err)
+	return cfg
+}
+
+// devStubs starts the dev stubs of the internal services.
+func devStubs(t *testing.T) (*devstubs.Server, string) {
+	t.Helper()
+	stub, err := devstubs.New(nil)
+	require.NoError(t, err)
+	srv := httptest.NewServer(stub)
+	t.Cleanup(srv.Close)
+	return stub, srv.URL
+}
+
+// textTask returns the example text task with the given fields of input replaced.
+func textTask(t *testing.T, taskID string, input map[string]any) []byte {
+	t.Helper()
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(example(t, "campaign.generation.requested.json"), &msg))
+	msg["taskId"] = taskID
+	in := msg["input"].(map[string]any)
+	maps.Copy(in, input)
+	body, err := json.Marshal(msg)
+	require.NoError(t, err)
+	return body
+}
+
+// Every text asset of the catalogue is generated with the dev stubs and the
+// simulator, and stored once: the fixtures fit the simulator.
+func TestTextHandlerWithDevStubs(t *testing.T) {
+	stub, url := devStubs(t)
+	handlers, err := newHandlers(handlerConfig(t, url), quietLogger, nil)
+	require.NoError(t, err)
+	h := handlers[domain.TaskTypeText]
+
+	kinds := map[domain.Channel][]domain.AssetKind{
+		domain.ChannelLinkedIn:  {domain.KindPost, domain.KindArticle},
+		domain.ChannelInstagram: {domain.KindCaption, domain.KindHashtags},
+		domain.ChannelTikTok:    {domain.KindVideoScript, domain.KindCaption},
+		domain.ChannelWeb:       {domain.KindBlogArticle, domain.KindMetaDescription},
+	}
+	n := 0
+	for channel, list := range kinds {
+		for _, kind := range list {
+			require.True(t, domain.IsTextAsset(channel, kind))
+			t.Run(string(channel)+"/"+string(kind), func(t *testing.T) {
+				taskID := strings.ToLower("task_789_" + string(channel) + "_" + string(kind))
+				assets, err := h.Handle(t.Context(), textTask(t, taskID, map[string]any{"channel": channel, "assetKind": kind}))
+				require.NoError(t, err)
+				require.Len(t, assets, 1)
+				assert.Equal(t, kind, assets[0].Kind)
+				assert.Equal(t, "text/markdown", assets[0].ContentType)
+				assert.Positive(t, assets[0].SizeBytes)
+
+				content, ok := stub.Content(assets[0].FileID)
+				require.True(t, ok, "the asset is stored in file-service")
+				assert.Equal(t, assets[0].SizeBytes, int64(len(content)))
+			})
+			n++
+		}
+	}
+	assert.Len(t, stub.Files(), n)
+
+	// A redelivery of the same run gets the file stored first.
+	body := textTask(t, "task_789_linkedin_post", map[string]any{})
+	first, err := h.Handle(t.Context(), body)
+	require.NoError(t, err)
+	again, err := h.Handle(t.Context(), body)
+	require.NoError(t, err)
+	assert.Equal(t, first[0].FileID, again[0].FileID)
+}
+
+func TestTextHandlerErrorsWithDevStubs(t *testing.T) {
+	_, url := devStubs(t)
+	handlers, err := newHandlers(handlerConfig(t, url), quietLogger, nil)
+	require.NoError(t, err)
+	h := handlers[domain.TaskTypeText]
+
 	tests := []struct {
-		name     string
-		taskType domain.TaskType
-		body     []byte
-		code     domain.Code
+		name  string
+		input map[string]any
+		code  domain.Code
 	}{
-		{"valid text task", domain.TaskTypeText, example(t, "campaign.generation.requested.json"), domain.CodeInternalError},
-		{"valid package task", domain.TaskTypePackaging, example(t, "campaign.package.requested.json"), domain.CodeInternalError},
-		{"invalid text task", domain.TaskTypeText, []byte(`{"taskType":"TEXT_GENERATION"}`), domain.CodeInvalidMessage},
-		{"invalid package task", domain.TaskTypePackaging, []byte(`{}`), domain.CodeInvalidMessage},
+		{"unknown brand profile version", map[string]any{"brandProfileVersion": "brand_v9"}, domain.CodeInputNotFound},
+		{"unknown guideline version", map[string]any{"guidelineVersion": "v3"}, domain.CodeInputNotFound},
+		{"guideline of another version", map[string]any{"guidelineVersion": "v9"}, domain.CodeGuidelineVersionMismatch},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assets, err := h[tt.taskType].Handle(context.Background(), tt.body)
+			_, err := h.Handle(t.Context(), textTask(t, "task_789_errors", tt.input))
+			te, ok := errors.AsType[*domain.TaskError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tt.code, te.Code)
+		})
+	}
+
+	// company_003 is answered with the profile of company_002.
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(textTask(t, "task_789_tenant", map[string]any{"brandProfileVersion": "brand_v1"}), &msg))
+	msg["companyId"] = "company_003"
+	body, err := json.Marshal(msg)
+	require.NoError(t, err)
+	_, err = h.Handle(t.Context(), body)
+	te, ok := errors.AsType[*domain.TaskError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, domain.CodeTenantMismatch, te.Code)
+}
+
+func TestPackagingNotImplemented(t *testing.T) {
+	handlers, err := newHandlers(handlerConfig(t, "http://file-service:8080"), quietLogger, nil)
+	require.NoError(t, err)
+	h := handlers[domain.TaskTypePackaging]
+	tests := []struct {
+		name string
+		body []byte
+		code domain.Code
+	}{
+		{"valid package task", example(t, "campaign.package.requested.json"), domain.CodeInternalError},
+		{"invalid package task", []byte(`{}`), domain.CodeInvalidMessage},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assets, err := h.Handle(context.Background(), tt.body)
 			assert.Nil(t, assets)
 			te, ok := errors.AsType[*domain.TaskError](err)
 			require.True(t, ok)
@@ -44,6 +173,19 @@ func TestDefaultHandlers(t *testing.T) {
 			assert.False(t, te.Retryable, "never retried: a retry cannot help")
 		})
 	}
+}
+
+func TestOpenAIProviderNotAvailableYet(t *testing.T) {
+	cfg := handlerConfig(t, "http://file-service:8080")
+	cfg.LLM.Provider = config.ProviderOpenAI
+	_, err := newHandlers(cfg, quietLogger, nil)
+	require.ErrorIs(t, err, errNotImplemented)
+}
+
+// The file kinds of task and client are the same strings.
+func TestFileKinds(t *testing.T) {
+	assert.Equal(t, client.FileKindAsset, string(task.FileKindAsset))
+	assert.Equal(t, client.FileKindPackage, string(task.FileKindPackage))
 }
 
 type fakeAcknowledger struct {

@@ -36,7 +36,7 @@ docker-build: ## Build the container image (IMAGE=generation-worker:dev)
 dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
 	$(DEV_COMPOSE) up -d --wait
 
-dev-workers: ## Start RabbitMQ + 3 worker containers (needs GW_AMQP_PASSWORD, see README)
+dev-workers: ## Start RabbitMQ + dev stubs + 3 worker containers (needs GW_AMQP_PASSWORD, see README)
 	GW_VERSION=$(VERSION) GW_COMMIT=$(COMMIT) $(DEV_COMPOSE) --profile worker up -d --build --wait --scale generation-worker=3
 
 dev-down: ## Stop the dev stack (workers included) and remove its containers

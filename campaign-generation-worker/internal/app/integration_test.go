@@ -22,9 +22,11 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/devstubs"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/messaging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
@@ -172,4 +174,39 @@ func TestIntegrationTaskSucceeds(t *testing.T) {
 		n, _ := queueStats(t, conn, messaging.QueueResults)
 		return n == before+2
 	}, 15*time.Second, 100*time.Millisecond, "task.started and task.succeeded published")
+}
+
+// Step 2.6 end to end: a LINKEDIN/POST task goes through the real text
+// handler (dev stubs + simulator) → one Markdown file stored in the stub,
+// task.started + task.succeeded published. Needs the campaign.results exchange.
+func TestIntegrationTextTaskEndToEnd(t *testing.T) {
+	cfg := testConfig(t)
+	conn := dialTest(t, cfg)
+	stub, url := devStubs(t)
+	stubCfg := handlerConfig(t, url)
+	cfg.Services, cfg.LLM.SimControlFile = stubCfg.Services, stubCfg.LLM.SimControlFile
+
+	startWorker(t, cfg, conn, nil) // nil: the handlers built from the configuration
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	before, _ := queueStats(t, conn, messaging.QueueResults)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+	require.Eventually(t, func() bool {
+		n, _ := queueStats(t, conn, messaging.QueueResults)
+		return n == before+2
+	}, 20*time.Second, 100*time.Millisecond, "task.started and task.succeeded published")
+
+	var stored []devstubs.FileInfo
+	for _, f := range stub.Files() {
+		if f.TaskID == taskID {
+			stored = append(stored, f)
+		}
+	}
+	require.Len(t, stored, 1, "one file stored for the task")
+	assert.Equal(t, "text/markdown", stored[0].ContentType)
+	assert.Equal(t, "linkedin_post.md", stored[0].Filename)
+	content, ok := stub.Content(stored[0].FileID)
+	require.True(t, ok)
+	assert.Equal(t, stored[0].SizeBytes, int64(len(content)))
+	assert.Contains(t, string(content), "#", "a LinkedIn post carries hashtags")
 }

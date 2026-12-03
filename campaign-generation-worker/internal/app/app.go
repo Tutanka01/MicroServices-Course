@@ -1,7 +1,7 @@
 // Package app wires the worker together and runs it: task log, health and
-// metrics server, RabbitMQ connection, topology check, publisher, one consumer
-// per task queue, and the task log pruner. It is the only package that imports
-// all the others.
+// metrics server, task handlers (HTTP clients, LLM provider), RabbitMQ
+// connection, topology check, publisher, one consumer per task queue, and the
+// task log pruner. It is the only package that imports all the others.
 package app
 
 import (
@@ -16,8 +16,10 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/buildinfo"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/client"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/llm"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/messaging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/metrics"
@@ -37,14 +39,18 @@ const (
 	taskLogRetention = 30 * 24 * time.Hour
 )
 
-// The metrics are the task observer of the processing protocol.
-var _ task.Observer = (*metrics.Metrics)(nil)
+// The metrics observe the processing protocol and the internal HTTP calls.
+var (
+	_ task.Observer   = (*metrics.Metrics)(nil)
+	_ client.Observer = (*metrics.Metrics)(nil)
+)
 
 // Options holds what Run does not take from the configuration.
 type Options struct {
 	// Replica names this replica (logs, AMQP connection name).
 	Replica string
-	// Handlers replaces the task handlers (tests). Nil means DefaultHandlers.
+	// Handlers replaces the task handlers (tests). Nil means the handlers
+	// built from the configuration (newHandlers).
 	Handlers map[domain.TaskType]task.Handler
 	// Listener replaces the listener of the health and metrics server (tests).
 	// Nil means listening on cfg.HTTPAddr.
@@ -56,6 +62,7 @@ type worker struct {
 	cfg      config.Config
 	logger   *slog.Logger
 	opts     Options
+	handlers map[domain.TaskType]task.Handler
 	taskLog  *store.TaskLog
 	metrics  *metrics.Metrics
 	conn     amqpConn
@@ -80,6 +87,11 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, opts Optio
 	w := &worker{cfg: cfg, logger: logger, opts: opts, taskLog: taskLog}
 	info := buildinfo.Get()
 	w.metrics = metrics.New(metrics.Build{Version: info.Version, GoVersion: info.GoVersion}, w.conn.connected)
+	if w.handlers = opts.Handlers; w.handlers == nil {
+		if w.handlers, err = newHandlers(cfg, logger, w.metrics); err != nil {
+			return err
+		}
+	}
 
 	ln := opts.Listener
 	if ln == nil {
@@ -126,14 +138,10 @@ func (w *worker) consume(ctx context.Context) error {
 	}
 	defer func() { _ = pub.Close() }()
 
-	handlers := w.opts.Handlers
-	if handlers == nil {
-		handlers = DefaultHandlers()
-	}
 	proc := task.NewProcessor(task.Config{
 		Log:       w.taskLog,
 		Publisher: publisher{pub},
-		Handlers:  handlers,
+		Handlers:  w.handlers,
 		Deadlines: map[domain.TaskType]time.Duration{
 			domain.TaskTypeText:      w.cfg.TextTaskDeadline(),
 			domain.TaskTypePackaging: w.cfg.Tasks.PackageDeadline,
@@ -218,28 +226,64 @@ func handleDelivery(ctx context.Context, proc *task.Processor, d amqp.Delivery, 
 // errNotImplemented ends tasks whose handler does not exist yet.
 var errNotImplemented = errors.New("not implemented yet")
 
-// DefaultHandlers are the handlers of the walking skeleton: they decode and
-// validate the task, then fail it with a non-retryable INTERNAL_ERROR, because
-// text generation (step 2.5) and packaging (step 4.3) are not wired yet. A
-// fake success would make the campaign manager believe a file exists.
-func DefaultHandlers() map[domain.TaskType]task.Handler {
-	notImplemented := func(what string) *domain.TaskError {
-		te := domain.NewError(domain.CodeInternalError, fmt.Errorf("%s: %w", what, errNotImplemented))
-		te.Retryable = false
-		return te
+// newHandlers builds the task handlers from the configuration.
+//
+// Text generation uses the HTTP clients of best-practices, auth-company and
+// file-service, and the LLM provider of GW_LLM_PROVIDER behind llm.Generator
+// (one call + at most one repair, each bounded by the scaled LLM timeout).
+// Packaging (step 4.3) is not implemented yet: its tasks fail with a
+// non-retryable INTERNAL_ERROR, because a fake success would make the
+// campaign manager believe a file exists.
+func newHandlers(cfg config.Config, logger *slog.Logger, obs client.Observer) (map[domain.TaskType]task.Handler, error) {
+	provider, err := newProvider(cfg, logger)
+	if err != nil {
+		return nil, err
 	}
+	opts := client.Options{
+		ConnectTimeout:        cfg.HTTPClient.ConnectTimeout,
+		ResponseHeaderTimeout: cfg.HTTPClient.ResponseHeaderTimeout,
+		TransferTimeout:       cfg.HTTPClient.TransferTimeout,
+		Observer:              obs,
+	}
+	guidelines, err := client.NewBestPractices(cfg.Services.BestPracticesURL, opts)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := client.NewAuthCompany(cfg.Services.AuthCompanyURL, opts)
+	if err != nil {
+		return nil, err
+	}
+	files, err := client.NewFileService(cfg.Services.FileServiceURL, opts)
+	if err != nil {
+		return nil, err
+	}
+
 	return map[domain.TaskType]task.Handler{
-		domain.TaskTypeText: task.HandlerFunc(func(_ context.Context, body []byte) ([]domain.ResultAsset, error) {
-			if _, err := domain.DecodeTextTask(body); err != nil {
-				return nil, err
-			}
-			return nil, notImplemented("text generation")
-		}),
+		domain.TaskTypeText: task.TextHandler{
+			Profiles:   profiles,
+			Guidelines: guidelines,
+			LLM:        llm.Generator{Provider: provider, CallTimeout: cfg.LLMTimeout()},
+			Files:      fileStore{files},
+		},
 		domain.TaskTypePackaging: task.HandlerFunc(func(_ context.Context, body []byte) ([]domain.ResultAsset, error) {
 			if _, err := domain.DecodePackageTask(body); err != nil {
 				return nil, err
 			}
-			return nil, notImplemented("packaging")
+			te := domain.NewError(domain.CodeInternalError, fmt.Errorf("packaging: %w", errNotImplemented))
+			te.Retryable = false
+			return nil, te
 		}),
+	}, nil
+}
+
+// newProvider returns the LLM provider of GW_LLM_PROVIDER.
+func newProvider(cfg config.Config, logger *slog.Logger) (llm.Provider, error) {
+	switch cfg.LLM.Provider {
+	case config.ProviderSimulated:
+		return llm.NewSimulator(cfg.LLM.SimControlFile, llm.WithSimLogger(logger)), nil
+	case config.ProviderOpenAI:
+		return nil, fmt.Errorf("GW_LLM_PROVIDER=%s: %w (step 5.2)", cfg.LLM.Provider, errNotImplemented)
+	default:
+		return nil, fmt.Errorf("unknown GW_LLM_PROVIDER %q", cfg.LLM.Provider)
 	}
 }

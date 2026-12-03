@@ -28,7 +28,22 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/generation-worker ./cmd/generation-worker \
  && mkdir -p /out/data
 
-# --- Runtime stage. ---
+# --- Dev stubs (docker-compose.dev.yml, target devstubs): never deployed. ---
+FROM build AS build-devstubs
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w" -o /out/devstubs ./cmd/devstubs
+
+FROM gcr.io/distroless/static:nonroot AS devstubs
+COPY --from=build-devstubs /out/devstubs /devstubs
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/devstubs"]
+CMD ["-addr", ":8080"]
+
+# --- Runtime stage (default target: keep it last). ---
 FROM gcr.io/distroless/static:nonroot
 
 COPY --from=build /out/generation-worker /generation-worker

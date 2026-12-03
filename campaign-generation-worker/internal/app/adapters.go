@@ -6,6 +6,7 @@ import (
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/client"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/messaging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
 )
@@ -42,4 +43,32 @@ func (p publisher) PublishRetry(ctx context.Context, m task.Message, r task.Retr
 		CorrelationID: m.CorrelationID,
 		Body:          m.Body,
 	})
+}
+
+// fileStore adapts client.FileService to task.Files.
+type fileStore struct{ fs *client.FileService }
+
+func (f fileStore) Upload(ctx context.Context, u task.Upload) (task.StoredFile, error) {
+	stored, err := f.fs.Upload(ctx, client.Upload{
+		CompanyID:   u.CompanyID,
+		CampaignID:  u.CampaignID,
+		TaskID:      u.TaskID,
+		Run:         u.Run,
+		Kind:        string(u.Kind),
+		Filename:    u.Filename,
+		ContentType: u.ContentType,
+		Body:        u.Body,
+		Size:        u.Size,
+		SHA256:      u.SHA256,
+	})
+	if err != nil {
+		return task.StoredFile{}, err
+	}
+	return task.StoredFile{
+		FileID:      stored.FileID,
+		CompanyID:   stored.CompanyID,
+		ContentType: stored.ContentType,
+		SizeBytes:   stored.SizeBytes,
+		SHA256:      stored.SHA256,
+	}, nil
 }

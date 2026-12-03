@@ -11,10 +11,12 @@ The generation worker has two jobs, and no public API:
    - reports the outcome on `campaign.results` (a fanout exchange bound to the queue of the same name).
 2. **Packaging (FR11)**: it consumes `campaign.package`. It assembles the campaign ZIP and its `manifest.json`, then stores them and reports the outcome.
 
-> Status: walking skeleton. `run` connects to RabbitMQ, checks the topology and consumes both task queues through the
-> processing protocol (task log, confirmed results, retries, dead-lettering), and serves health probes and Prometheus
-> metrics. Text generation and packaging are not wired yet: valid tasks fail with `INTERNAL_ERROR` (not retried),
-> invalid ones with `INVALID_MESSAGE`.
+> Status: text generation works end to end with the simulated LLM provider (`GW_LLM_PROVIDER=simulated`): profile and
+> guideline from auth-company and best-practices, prompt, generation with one repair, Markdown stored in file-service,
+> `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
+> dead-lettering). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
+> (`GW_LLM_PROVIDER=openai` stops the worker at startup), the circuit breaker, the reconnect supervisor and the bounded
+> shutdown grace.
 
 ## Requirements
 
@@ -141,15 +143,30 @@ has no shell and no curl.
 Prometheus must scrape **each replica**, for example with `dns_sd_configs` on the service name (example in the file).
 The compose build reads `GW_VERSION` and `GW_COMMIT` (version labels); `GW_IMAGE` names the image.
 
-**Three replicas next to the dev broker** (profile `worker`, so `make dev-up` still starts RabbitMQ only):
+**Three replicas next to the dev broker and the dev stubs** (profile `worker`, so `make dev-up` still starts RabbitMQ
+only). The replicas call the `devstubs` container (image target `devstubs` of the `Dockerfile`) for best-practices,
+auth-company and file-service; its port is published on `127.0.0.1:8090` to inspect the stored files.
 
 ```sh
 export GW_AMQP_PASSWORD=<dev password of generation-worker>   # or put it in .env (git-ignored)
-make dev-workers                   # builds the image, starts RabbitMQ + 3 replicas, waits until they are healthy
+make dev-workers                   # builds the images, starts RabbitMQ + dev stubs + 3 replicas, waits until they are healthy
 docker compose -f docker-compose.dev.yml ps
 docker compose -f docker-compose.dev.yml logs -f generation-worker
 make dev-down
 ```
+
+End-to-end check of a text task (LINKEDIN/POST): publish the example task, then look at the file stored in the stub and
+at the results (`task.started`, then `task.succeeded` with the `fileId`) in the management UI (`http://localhost:15672`,
+queue `campaign.results`, with a user allowed to read it).
+
+```sh
+GW_PUBLISH_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ \
+  go run ./cmd/publish-task -file contracts/examples/campaign.generation.requested.json -via-retry -task-id task_e2e_1
+curl -s localhost:8090/dev/files | jq
+curl -s 'localhost:8090/internal/v1/files/<fileId>/content?companyId=company_001'
+```
+
+`GW_AMQP_USER` (default `generation-worker`) can name another dev user with the same permissions.
 
 To read a probe without publishing a port, run a throwaway container in the replica's network namespace:
 `docker run --rm --network container:<replica> alpine wget -qO- http://127.0.0.1:8080/metrics`.
