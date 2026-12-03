@@ -22,7 +22,8 @@ RUN useradd --create-home appuser \
 # - the private key is NOT in the image: it is mounted read-only when the container starts
 ENV DATABASE_PATH=/data/auth_db.sqlite3 \
     JWT_PRIVATE_KEY_PATH=/run/secrets/jwt_private.pem \
-    FILE_SERVICE_URL=http://file-service:8080
+    FILE_SERVICE_URL=http://file-service:8080 \
+    LOG_LEVEL=INFO
 
 # Copy only the service code (and the scripts, to create the demo accounts with "docker exec")
 COPY app ./app
@@ -39,4 +40,5 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=2)" || exit 1
 
 # Start the server: 0.0.0.0 means "accept connections from outside the container"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# --no-access-log: our own JSON log line replaces the plain-text access log of uvicorn
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
