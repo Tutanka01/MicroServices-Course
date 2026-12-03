@@ -1,0 +1,23 @@
+# Local Python environment and caches (a Windows venv does not work in Linux)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets must NEVER be inside an image: they are mounted when the container starts
+.env
+.env.*
+keys/
+*.pem
+*.key
+
+# Local database files
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Not needed to run the service
+tests/
+.git

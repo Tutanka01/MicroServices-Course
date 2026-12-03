@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Path, Query, Request
+from fastapi.responses import JSONResponse
 
 from app.auth import MARKETING_USER, CurrentUser, require_roles
 from app.config import load_settings
@@ -12,6 +13,7 @@ from app.db import (
     EmailAlreadyRegistered,
     create_company_with_user,
     create_profile_version,
+    database_is_ready,
     find_user_by_email,
     get_current_profile,
     get_profile_version,
@@ -68,6 +70,21 @@ register_error_handlers(app)
 def health_live() -> dict:
     """Liveness check: answers while the process is running."""
     return {"status": "UP"}
+
+
+@app.get("/health/ready", tags=["operations"])
+def health_ready(request: Request) -> JSONResponse:
+    """Readiness check: 200 only when the service can really work (database + signing key), else 503."""
+    settings = load_settings()
+    checks = {
+        "database": "UP" if database_is_ready(settings.database_path) else "DOWN",
+        "signingKey": "UP" if getattr(request.app.state, "private_key", None) is not None else "DOWN",
+    }
+    ready = all(state == "UP" for state in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "UP" if ready else "DOWN", "checks": checks},
+    )
 
 
 @app.post("/api/v1/auth/register", status_code=201, tags=["auth"])
