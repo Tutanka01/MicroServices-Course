@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
 from app.api import briefs, campaigns, health, jobs, metrics, packages
+from app.background.dispatcher import dispatch_loop
 from app.background.maintenance import maintenance_loop
 from app.clients.auth import AuthClient
 from app.clients.files import FilesClient
@@ -60,11 +61,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.maintenance_task = asyncio.create_task(
         maintenance_loop(app.state.sessionmaker, settings, stop)
     )
+    app.state.dispatch_wake = asyncio.Event()  # set by POST /generate
+    app.state.dispatch_task = None
+    if broker is not None:
+        app.state.dispatch_task = asyncio.create_task(
+            dispatch_loop(app.state.sessionmaker, broker, settings, stop, app.state.dispatch_wake)
+        )
     try:
         yield
     finally:
         stop.set()
         await app.state.maintenance_task
+        if app.state.dispatch_task is not None:
+            await app.state.dispatch_task
         if broker is not None:
             app.state.broker_task.cancel()  # do not wait for a connect attempt in progress
             with contextlib.suppress(asyncio.CancelledError):

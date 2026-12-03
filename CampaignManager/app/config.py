@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     max_uploads_per_hour: int = 60
     max_running_jobs_per_company: int = 5
     max_queued_jobs_per_company: int = 100
+
+    # Dispatcher: how often queued jobs are started and pending tasks published
+    dispatch_interval_s: float = Field(default=1.0, gt=0)
+    dispatch_batch_size: int = Field(default=100, ge=1)
     idempotency_key_ttl_hours: int = 24
 
     # Periodic cleanup of campaign_db (idempotency keys, upload events, processed messages)

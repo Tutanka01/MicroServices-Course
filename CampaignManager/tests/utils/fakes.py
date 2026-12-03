@@ -7,7 +7,8 @@ from pamqp.commands import Basic
 from app.clients.auth import BrandProfile
 
 COMPLETE = BrandProfile("brand_v3", "Acme", "file_logo", ["#112233"])
-SUMMARY = {"summary": "Launch of product X", "objectives": ["awareness"]}
+# Contract form of output.summary, as the result consumer stores it (commit 16).
+SUMMARY = {"summary": "Launch of product X", "keyMessages": ["Fast"], "objectives": ["awareness"]}
 ACTIVE = {"LINKEDIN": "v2", "INSTAGRAM": "v1", "TIKTOK": "v4", "WEB": "v1"}
 
 

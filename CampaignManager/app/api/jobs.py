@@ -94,6 +94,7 @@ async def generate(
         campaign=campaign,
         user_id=user.user_id,
         include_media=body.includeMedia,
+        max_queued_jobs=request.app.state.settings.max_queued_jobs_per_company,
     )
     accepted = JobAccepted(
         jobId=job.id,
@@ -112,6 +113,7 @@ async def generate(
         IDEMPOTENT_REPLAYS.inc()
         return JobAccepted(**stored)
     JOBS_CREATED.inc()
+    request.app.state.dispatch_wake.set()  # start it now if the company has a free slot
     return accepted
 
 

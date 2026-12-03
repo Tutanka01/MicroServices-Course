@@ -3,7 +3,7 @@
 Outgoing, published by this service:
 - campaign.analysis.requested: Campaign_Analysis_Worker/contracts
 - campaign.generation.requested and campaign.package.requested: campaign-generation-worker/contracts
-The media request is added once the Media Generation Worker publishes its schema.
+- campaign.media.requested: proposed by this service, same shape as the text request
 
 Incoming on campaign.results, from every worker: campaign.task.started, campaign.task.succeeded
 and campaign.task.failed. Any schemaVersion 1.x is accepted and unknown fields are ignored, so a
@@ -23,6 +23,7 @@ from app.domain.enums import Channel
 SCHEMA_VERSION = "1.0"
 MAX_ATTEMPTS = 4  # BR7
 MAX_PACKAGE_ASSETS = 50
+MAX_PROMPT_CHARS = 1000
 
 Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 VersionLabel = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
@@ -109,6 +110,29 @@ class GenerationRequested(Outgoing):
     message_type: Literal["campaign.generation.requested"] = "campaign.generation.requested"
     task_type: Literal["TEXT_GENERATION"] = "TEXT_GENERATION"
     input: GenerationInput
+
+
+# Media generation ------------------------------------------------------------------------
+
+
+class MediaInput(_Model):
+    """Same fields as the text input, plus a ready prompt for the image provider."""
+
+    channel: Channel
+    asset_kind: Literal["IMAGE"] = "IMAGE"
+    media_type: Literal["IMAGE"] = "IMAGE"  # the media worker produces PNG images only
+    prompt: Annotated[str, Field(min_length=1, max_length=MAX_PROMPT_CHARS)]
+    brand_profile_version: VersionLabel
+    guideline_version: VersionLabel
+    analysis: BriefSummary
+
+
+class MediaRequested(Outgoing):
+    """Proposed to the Media Generation Worker; mirrors campaign.generation.requested."""
+
+    message_type: Literal["campaign.media.requested"] = "campaign.media.requested"
+    task_type: Literal["MEDIA_GENERATION"] = "MEDIA_GENERATION"
+    input: MediaInput
 
 
 # Packaging -------------------------------------------------------------------------------

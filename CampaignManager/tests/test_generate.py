@@ -193,3 +193,21 @@ def test_platform_admin_cannot_generate(app: FastAPI) -> None:
         response = _generate(client, campaign_id, role="platform_admin")
 
     assert response.status_code == 403
+
+
+def test_too_many_queued_jobs_is_429() -> None:
+    settings = Settings(
+        jwt_public_key=PUBLIC, jwt_public_key_path=None, max_queued_jobs_per_company=1
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        _setup(app, client)
+        campaign_id = _campaign(client, ["WEB"])
+        _brief(app, campaign_id)
+        first = _generate(client, campaign_id)
+        second = _generate(client, campaign_id)
+
+    assert first.status_code == 202
+    assert second.status_code == 429
+    assert second.headers["Retry-After"] == "60"
+    assert _sql(app, "SELECT count(*) FROM jobs")[0][0] == 1

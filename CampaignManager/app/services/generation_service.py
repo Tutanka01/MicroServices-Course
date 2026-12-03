@@ -1,17 +1,19 @@
 """Job creation (BR3, BR5). Every query takes company_id explicitly (BR1).
 
-Tasks are only stored here; publishing them to RabbitMQ comes with the dispatcher.
+Jobs and tasks are only stored here; dispatch_service starts them and publishes the tasks.
 """
 
-from sqlalchemy import literal_column, select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.auth import AuthClient
 from app.clients.guidelines import GuidelinesClient
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, NotFoundError, RateLimitError
 from app.db.models import Brief, Campaign, Job, Task
 from app.domain.asset_plan import build_plan
 from app.domain.enums import AnalysisStatus, JobStatus, TaskStatus, TaskType
+
+QUEUE_FULL_RETRY_S = 60
 
 
 async def latest_brief(session: AsyncSession, campaign_id: str, company_id: str) -> Brief | None:
@@ -31,12 +33,23 @@ async def create_job(
     campaign: Campaign,
     user_id: str,
     include_media: bool,
+    max_queued_jobs: int,
 ) -> tuple[Job, list[Task]]:
-    """Check BR3, pin the brand profile and guideline versions (BR5), add job and tasks.
+    """Check fair use and BR3, pin the brand profile and guideline versions (BR5), add job
+    and tasks.
 
     Nothing is committed here: the caller commits job, tasks and idempotency key together.
     """
     company_id = campaign.company_id
+
+    # Fair use (section 3.3): a company cannot pile up more than max_queued_jobs waiting jobs.
+    queued = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.company_id == company_id, Job.status == JobStatus.QUEUED.value)
+    )
+    if queued >= max_queued_jobs:
+        raise RateLimitError("Too many jobs are waiting. Try again later.", QUEUE_FULL_RETRY_S)
 
     # BR3: the latest brief must be analysed. Local check first, before any network call.
     brief = await latest_brief(session, campaign.id, company_id)

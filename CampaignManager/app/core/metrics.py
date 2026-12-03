@@ -23,6 +23,9 @@ JOBS_CREATED = Counter("jobs_created_total", "Generation jobs created.")
 IDEMPOTENT_REPLAYS = Counter(
     "idempotent_replays_total", "POST /generate answered from a stored Idempotency-Key."
 )
+TASKS_DISPATCHED = Counter(
+    "tasks_dispatched_total", "Asset tasks published to the workers.", ["task_type"]
+)
 RESULTS_CONSUMED = Counter(
     "results_consumed_total",
     "Events read from campaign.results, by outcome "
