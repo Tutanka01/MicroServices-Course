@@ -57,3 +57,10 @@ class GuidelineResponse(BaseModel):
     changeNote: str
     publishedAt: str
     active: bool
+
+
+class ActiveVersion(BaseModel):
+    """The active guideline version of one channel (the campaign-manager pins it when a job starts)."""
+
+    channel: Channel
+    version: str

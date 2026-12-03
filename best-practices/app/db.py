@@ -62,3 +62,13 @@ def get_guideline(database_path: str, channel: str, version: str | None = None) 
         ).fetchone()
     finally:
         connection.close()
+
+def get_active_versions(database_path: str) -> list[sqlite3.Row]:
+    """Return the channel and active version of every channel."""
+    connection = connect(database_path)
+    try:
+        return connection.execute(
+            "SELECT channel, version FROM guideline_versions WHERE is_active = 1 ORDER BY channel"
+        ).fetchall()
+    finally:
+        connection.close()
