@@ -26,3 +26,6 @@ dev_keys/
 # Editor and operating system files
 .DS_Store
 Thumbs.db
+
+# Local implementation notes (never upload)
+implementation.md
