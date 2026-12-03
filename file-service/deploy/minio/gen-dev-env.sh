@@ -1,27 +1,36 @@
 #!/bin/sh
 # Generates the local secrets of the dev stack (MinIO root credentials, the
-# file-service user's secret key and the static KMS key) into a git-ignored env
-# file read by docker-compose.dev.yml and `make test-integration`.
+# file-service user's secret key, the static KMS key and the download-token
+# secret) into a git-ignored env file read by docker-compose.dev.yml,
+# `make test-integration` and `make run-dev`.
 #
 # The values are random, local to this machine and never printed. An existing
 # file is kept: the MinIO data volume is tied to these values (the KMS key
-# encrypts the objects), see deploy/minio/README.md.
+# encrypts the objects), see deploy/minio/README.md. Only a variable added to
+# this script since the file was generated is appended to it.
 #
 # Usage: deploy/minio/gen-dev-env.sh [output file, default deploy/minio/dev.env]
 set -eu
 
 out=${1:-deploy/minio/dev.env}
 
-if [ -e "$out" ]; then
-	echo "$out already exists, keeping it"
-	exit 0
-fi
 command -v openssl >/dev/null 2>&1 || {
 	echo "openssl is required to generate $out" >&2
 	exit 1
 }
-
 umask 077
+
+if [ -e "$out" ]; then
+	# Older files have no download-token secret: add it, touch nothing else.
+	if ! grep -q '^FS_DOWNLOAD_TOKEN_SECRET=' "$out"; then
+		echo "FS_DOWNLOAD_TOKEN_SECRET=$(openssl rand -hex 32)" >>"$out"
+		echo "$out already exists, added FS_DOWNLOAD_TOKEN_SECRET (value not shown)"
+		exit 0
+	fi
+	echo "$out already exists, keeping it"
+	exit 0
+fi
+
 tmp="$out.tmp.$$"
 trap 'rm -f "$tmp"' EXIT
 {
@@ -33,6 +42,8 @@ trap 'rm -f "$tmp"' EXIT
 	echo "MINIO_KMS_SECRET_KEY=brightfield-dev-key:$(openssl rand -base64 32)"
 	echo "FS_MINIO_ACCESS_KEY=file-service"
 	echo "FS_MINIO_SECRET_KEY=$(openssl rand -hex 24)"
+	# Signs the personal download links (HS256, at least 32 bytes).
+	echo "FS_DOWNLOAD_TOKEN_SECRET=$(openssl rand -hex 32)"
 } >"$tmp"
 mv "$tmp" "$out"
 echo "wrote $out (values not shown)"

@@ -12,7 +12,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
 DEV_ENV     := deploy/minio/dev.env
 DEV_COMPOSE := docker compose --env-file $(DEV_ENV) -f docker-compose.dev.yml
 
-.PHONY: help build run test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run run-dev test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -21,6 +21,16 @@ build: ## Build the binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY) ./cmd/$(BINARY)
 
 run: build ## Build and run the service
+	./$(BIN_DIR)/$(BINARY) run
+
+# Like test-integration, the secrets stay inside the recipe. Variables already
+# set in the environment (FS_HTTP_ADDR, FS_LOG_LEVEL...) are kept.
+run-dev: build dev-env ## Run the service on the host against the dev stack (make dev-up first)
+	@mkdir -p data
+	@set -a && . ./$(DEV_ENV) && set +a && \
+	FS_MINIO_ENDPOINT="$${FS_MINIO_ENDPOINT:-127.0.0.1:$${FS_DEV_MINIO_PORT:-9000}}" \
+	FS_DB_PATH="$${FS_DB_PATH:-data/file.db}" \
+	FS_JWT_PUBLIC_KEY_PATH="$${FS_JWT_PUBLIC_KEY_PATH:-deploy/dev/jwt_public.pem}" \
 	./$(BIN_DIR)/$(BINARY) run
 
 test: ## Run unit tests with the race detector
@@ -34,10 +44,13 @@ test-integration: ## Run integration tests against the dev stack (make dev-up fi
 	FS_TEST_MINIO_ACCESS_KEY="$$FS_MINIO_ACCESS_KEY" FS_TEST_MINIO_SECRET_KEY="$$FS_MINIO_SECRET_KEY" \
 	go test -race -count=1 -p 1 -tags integration ./...
 
-dev-env: $(DEV_ENV) ## Generate the local dev secrets once (git-ignored)
+# Not a file target: the script keeps an existing file and only appends the
+# variables added since it was generated.
+dev-env: ## Generate the local dev secrets (git-ignored), or complete an older file
+	@sh deploy/minio/gen-dev-env.sh $(DEV_ENV)
 
 $(DEV_ENV):
-	sh deploy/minio/gen-dev-env.sh $@
+	@sh deploy/minio/gen-dev-env.sh $@
 
 # `up --wait` counts the one-shot minio-init as failed once it exits, even with
 # code 0: wait for MinIO, then run the init in the foreground (exit code checked).

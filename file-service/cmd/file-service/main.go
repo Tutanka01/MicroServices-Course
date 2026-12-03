@@ -20,12 +20,20 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/buildinfo"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/httpapi"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/storage"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/store"
 )
+
+// startupTimeout bounds the opening of the database (waiting for the other
+// replica to finish its migration included).
+const startupTimeout = 30 * time.Second
 
 const (
 	exitOK    = 0
@@ -88,7 +96,49 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		slog.Any("config", cfg),
 	)
 
-	handler := httpapi.NewHandler(httpapi.Options{Logger: logger})
+	ctx = logging.WithLogger(ctx, logger)
+
+	// Opening the database is not tied to the stop signal: a start interrupted
+	// half-way through a migration helps nobody. It is bounded instead.
+	openCtx, cancelOpen := context.WithTimeout(context.WithoutCancel(ctx), startupTimeout)
+	db, err := store.Open(openCtx, cfg.DBPath)
+	cancelOpen()
+	if err != nil {
+		logger.Error("cannot open the database", slog.String("path", cfg.DBPath), logging.Err(err))
+		return exitError
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			logger.Warn("cannot close the database", logging.Err(err))
+		}
+	}()
+
+	// The client is not connected here: MinIO may start after the service. The
+	// readiness probe reports it.
+	objects, err := storage.NewMinIO(storage.MinIOConfig{
+		Endpoint:  cfg.MinIO.Endpoint,
+		AccessKey: cfg.MinIO.AccessKey.Reveal(),
+		SecretKey: cfg.MinIO.SecretKey.Reveal(),
+		Bucket:    cfg.MinIO.Bucket,
+		UseTLS:    cfg.MinIO.UseTLS,
+	})
+	if err != nil {
+		logger.Error("cannot configure the object storage", logging.Err(err))
+		return exitError
+	}
+
+	service, err := files.New(files.Options{
+		Repository:     db,
+		Objects:        objects,
+		Limits:         cfg.Limits(),
+		PendingTimeout: cfg.Lifecycle.PendingTimeout,
+	})
+	if err != nil {
+		logger.Error("cannot build the file service", logging.Err(err))
+		return exitError
+	}
+
+	handler := httpapi.NewHandler(httpapi.Options{Logger: logger, Files: service})
 	srv := httpapi.NewServer(cfg.HTTPAddr, handler, logger)
 
 	var lc net.ListenConfig
@@ -99,7 +149,6 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	logger.Info("http server listening", slog.String("addr", ln.Addr().String()))
 
-	ctx = logging.WithLogger(ctx, logger)
 	if err := httpapi.Serve(ctx, srv, ln, httpapi.ShutdownTimeout); err != nil {
 		logger.Error("http server stopped with an error", logging.Err(err))
 		return exitError

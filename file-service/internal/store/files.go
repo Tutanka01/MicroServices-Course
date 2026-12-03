@@ -162,6 +162,19 @@ func (s *Store) DeletePending(ctx context.Context, f domain.File) (bool, error) 
 		f.ID, f.CompanyID, string(domain.StatusPending), formatTime(f.CreatedAt))
 }
 
+// AbandonPending moves the PENDING row of the upload attempt f to DELETING
+// (reason ABANDONED, DeletedAt = now). The upload uses it instead of
+// DeletePending when it could not remove its own object: the task key is free
+// at once, and the janitor removes the object later like any other DELETING
+// file. It reports false if the row is no longer the PENDING row of this attempt.
+func (s *Store) AbandonPending(ctx context.Context, f domain.File, now time.Time) (bool, error) {
+	return s.change(ctx, "abandon pending", `UPDATE files
+		SET status = ?, delete_reason = ?, deleted_at = ?
+		WHERE id = ? AND company_id = ? AND status = ? AND created_at = ?`,
+		string(domain.StatusDeleting), string(domain.ReasonAbandoned), formatTime(now),
+		f.ID, f.CompanyID, string(domain.StatusPending), formatTime(f.CreatedAt))
+}
+
 // --- Reads ---
 
 // Get returns the AVAILABLE file fileID of companyID. Any other case (unknown

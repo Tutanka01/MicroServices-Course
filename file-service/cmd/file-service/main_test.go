@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,7 @@ func setValidEnv(t *testing.T) {
 	for k, v := range map[string]string{
 		"FS_HTTP_ADDR":             "127.0.0.1:0",
 		"FS_LOG_LEVEL":             "info",
+		"FS_DB_PATH":               filepath.Join(t.TempDir(), "file.db"),
 		"FS_MINIO_ACCESS_KEY":      "file-service",
 		"FS_MINIO_SECRET_KEY":      fakeSecretKey,
 		"FS_JWT_PUBLIC_KEY_PATH":   "/run/secrets/jwt-public.pem",

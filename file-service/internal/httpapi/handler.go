@@ -7,13 +7,23 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 )
 
 // Options holds what the handlers need. Later steps add their dependencies
-// here (file use cases, token verifiers, metrics) and their routes in routes.
+// here (token verifiers, metrics) and their routes in routes.
 type Options struct {
 	// Logger is the base logger. Each request gets a child carrying its correlationId.
 	Logger *slog.Logger
+	// Files holds the use cases behind the file routes. When it is nil, only
+	// the health routes are served (tests of the middlewares).
+	Files *files.Service
+	// UploadTimeout bounds one upload, from the first byte to the answer (§7).
+	// Zero means config.UploadDeadline; tests use shorter values.
+	UploadTimeout time.Duration
 }
 
 // api holds the handlers and their dependencies.
@@ -27,6 +37,9 @@ func NewHandler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.UploadTimeout <= 0 {
+		opts.UploadTimeout = config.UploadDeadline
+	}
 	a := &api{opts: opts}
 	mux := http.NewServeMux()
 	a.routes(mux)
@@ -36,6 +49,12 @@ func NewHandler(opts Options) http.Handler {
 // routes registers every endpoint, with Go 1.22 method and path patterns.
 func (a *api) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health/live", a.live)
+	if a.opts.Files == nil {
+		return
+	}
+
+	// Internal routes: backend network only, never routed by Traefik (D12).
+	mux.Handle("POST /internal/v1/files", a.internalOnly(a.storeFile))
 }
 
 // withMiddlewares wraps h, outermost first: correlation ID (needed by the
