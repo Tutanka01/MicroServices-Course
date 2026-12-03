@@ -7,12 +7,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import structlog
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
-from app.api import briefs, campaigns, health, jobs, metrics, packages
+from app.api import briefs, campaigns, health, jobs, metrics, packages, responses
 from app.background.dispatcher import dispatch_loop
 from app.background.maintenance import maintenance_loop
 from app.background.watchdog import watchdog_loop
@@ -130,12 +130,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(metrics.router)
 
-    api_router = APIRouter(prefix=API_PREFIX)
+    api_router = APIRouter(prefix=API_PREFIX, dependencies=[Depends(responses.BEARER)])
     api_router.include_router(campaigns.router)
     api_router.include_router(briefs.router)
     api_router.include_router(jobs.router)
     api_router.include_router(packages.router)
     app.include_router(api_router)
+    responses.without_422(app)
 
     return app
 

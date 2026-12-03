@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.responses import errors
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
 from app.services import campaign_service, generation_service
@@ -31,7 +32,17 @@ class PackageOut(BaseModel):
     manifest: list[ManifestItem]
 
 
-@router.get("/{campaign_id}/package")
+@router.get(
+    "/{campaign_id}/package",
+    summary="Get the download link of the campaign package",
+    responses=errors(
+        400,
+        404,
+        503,
+        e404="Campaign or job not found, or no packaged job yet.",
+        e503="The File Service is unavailable.",
+    ),  # fmt: skip
+)
 async def get_package(
     campaign_id: str,
     request: Request,
@@ -39,6 +50,8 @@ async def get_package(
     session: Annotated[AsyncSession, Depends(get_session)],
     jobId: Annotated[str | None, Query(max_length=64)] = None,
 ) -> PackageOut:
+    """Personal link valid for 15 minutes (BR8) to the package of the latest finished job,
+    or of `jobId`. Ask for it when the user clicks Download."""
     await campaign_service.get_campaign_for_company(session, campaign_id, user.company_id)
     job, tasks = await generation_service.package_job(session, campaign_id, user.company_id, jobId)
     # Personal link, valid 15 minutes (BR8). Asked on each call, so the frontend requests it

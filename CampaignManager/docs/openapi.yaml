@@ -1,0 +1,1232 @@
+openapi: 3.1.0
+info:
+  title: Brightfield Campaign Manager
+  description: Manages campaigns, briefs and generation jobs.
+  version: 0.1.0
+paths:
+  /health/live:
+    get:
+      tags:
+      - health
+      summary: Liveness probe
+      description: Return 200 while the process is running.
+      operationId: live_health_live_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Live Health Live Get
+  /health/ready:
+    get:
+      tags:
+      - health
+      summary: Readiness probe
+      description: Return 200 when every dependency check passes, 503 otherwise.
+      operationId: ready_health_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Ready Health Ready Get
+        '503':
+          description: A dependency check failed.
+  /api/v1/campaigns:
+    post:
+      tags:
+      - campaigns
+      summary: Create a campaign
+      operationId: create_campaign_api_v1_campaigns_post
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignOut'
+        '400':
+          description: 'VALIDATION_ERROR: Invalid request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags:
+      - campaigns
+      summary: List the campaigns of the company
+      operationId: list_campaigns_api_v1_campaigns_get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100000
+          minimum: 1
+          default: 1
+          title: Page
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Pagesize
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignList'
+        '400':
+          description: 'VALIDATION_ERROR: Invalid request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/campaigns/{campaign_id}:
+    get:
+      tags:
+      - campaigns
+      summary: Get a campaign
+      operationId: get_campaign_api_v1_campaigns__campaign_id__get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignOut'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/campaigns/{campaign_id}/brief:
+    post:
+      tags:
+      - briefs
+      summary: Upload the campaign brief
+      description: 'Store the brief (pdf, docx, pptx, txt or md, up to 20 MB) and start its analysis.
+
+        Poll GET /analysis until it is ANALYSED or FAILED. A new brief replaces the previous one.'
+      operationId: upload_brief_api_v1_campaigns__campaign_id__brief_post
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BriefOut'
+        '400':
+          description: 'VALIDATION_ERROR: Invalid request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: 'FILE_TOO_LARGE: The brief is larger than 20 MB.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: FILE_TOO_LARGE
+                  message: File exceeds the 20 MB limit.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: 'UNSUPPORTED_FILE_TYPE: Not a pdf, docx, pptx, txt or md file, or its content does
+            not match the extension.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: UNSUPPORTED_FILE_TYPE
+                  message: 'Allowed file types: pdf, docx, pptx, txt, md.'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'RATE_LIMIT_EXCEEDED: More than 60 uploads in the last hour for the company (BR6).'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RATE_LIMIT_EXCEEDED
+                  message: Try again later.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+        '503':
+          description: 'SERVICE_UNAVAILABLE: The File Service or the message broker is unavailable.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: SERVICE_UNAVAILABLE
+                  message: Message broker unavailable.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+  /api/v1/campaigns/{campaign_id}/analysis:
+    get:
+      tags:
+      - briefs
+      summary: Get the analysis of the latest brief
+      description: Analysis of the latest brief. Poll it after the upload until it is ANALYSED or FAILED.
+      operationId: get_analysis_api_v1_campaigns__campaign_id__analysis_get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisOut'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Campaign not found, or no brief uploaded yet.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/campaigns/{campaign_id}/generate:
+    post:
+      tags:
+      - jobs
+      summary: Start a generation job
+      description: 'Create a job with one task per asset of the campaign channels, pinning the brand profile
+
+        and guideline versions (BR5). Repeating the same Idempotency-Key returns the same job.
+
+        Poll its statusUrl.'
+      operationId: generate_api_v1_campaigns__campaign_id__generate_post
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/GenerateRequest'
+              - type: 'null'
+              title: Body
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '400':
+          description: 'VALIDATION_ERROR: Missing or invalid Idempotency-Key, or invalid body.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'CONFLICT: Brief not analysed, brand profile incomplete, no active guideline for
+            a channel, or the Idempotency-Key was used with a different request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: CONFLICT
+                  message: Conflict.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'RATE_LIMIT_EXCEEDED: The company already has 100 queued jobs (BR6).'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RATE_LIMIT_EXCEEDED
+                  message: Try again later.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+        '503':
+          description: 'SERVICE_UNAVAILABLE: The Auth or Best Practices service is unavailable.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: SERVICE_UNAVAILABLE
+                  message: Message broker unavailable.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+  /api/v1/campaigns/{campaign_id}/jobs/{job_id}:
+    get:
+      tags:
+      - jobs
+      summary: Get a job and the status of its tasks
+      operationId: get_job_api_v1_campaigns__campaign_id__jobs__job_id__get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobOut'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/campaigns/{campaign_id}/retry:
+    post:
+      tags:
+      - jobs
+      summary: Retry the failed assets of a finished job
+      description: 'Run the failed assets of a finished job again (all, or `failedAssetIds`), with the
+
+        versions it pinned. The job goes back to QUEUED; poll its statusUrl.'
+      operationId: retry_api_v1_campaigns__campaign_id__retry_post
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/RetryRequest'
+              - type: 'null'
+              title: Body
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '400':
+          description: 'VALIDATION_ERROR: Invalid request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'CONFLICT: The job is not finished, has nothing to retry, is already being retried,
+            or an asset in failedAssetIds did not fail.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: CONFLICT
+                  message: Conflict.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'RATE_LIMIT_EXCEEDED: The company already has 100 queued jobs (BR6).'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RATE_LIMIT_EXCEEDED
+                  message: Try again later.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+  /api/v1/campaigns/{campaign_id}/package:
+    get:
+      tags:
+      - packages
+      summary: Get the download link of the campaign package
+      description: 'Personal link valid for 15 minutes (BR8) to the package of the latest finished job,
+
+        or of `jobId`. Ask for it when the user clicks Download.'
+      operationId: get_package_api_v1_campaigns__campaign_id__package_get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: jobId
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Jobid
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageOut'
+        '400':
+          description: 'VALIDATION_ERROR: Invalid request.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: 'Invalid fields: body.name'
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Campaign or job not found, or no packaged job yet.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 'SERVICE_UNAVAILABLE: The File Service is unavailable.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: SERVICE_UNAVAILABLE
+                  message: Message broker unavailable.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+components:
+  schemas:
+    AnalysisOut:
+      properties:
+        campaignId:
+          type: string
+          title: Campaignid
+        briefId:
+          type: string
+          title: Briefid
+        filename:
+          type: string
+          title: Filename
+        status:
+          type: string
+          title: Status
+        summary:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Summary
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+        uploadedAt:
+          type: string
+          format: date-time
+          title: Uploadedat
+        analysedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Analysedat
+      type: object
+      required:
+      - campaignId
+      - briefId
+      - filename
+      - status
+      - summary
+      - error
+      - uploadedAt
+      - analysedAt
+      title: AnalysisOut
+    BriefOut:
+      properties:
+        briefId:
+          type: string
+          title: Briefid
+        campaignId:
+          type: string
+          title: Campaignid
+        filename:
+          type: string
+          title: Filename
+        contentType:
+          type: string
+          title: Contenttype
+        sizeBytes:
+          type: integer
+          title: Sizebytes
+        analysisStatus:
+          type: string
+          title: Analysisstatus
+      type: object
+      required:
+      - briefId
+      - campaignId
+      - filename
+      - contentType
+      - sizeBytes
+      - analysisStatus
+      title: BriefOut
+    CampaignCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        channels:
+          items:
+            $ref: '#/components/schemas/Channel'
+          type: array
+          minItems: 1
+          title: Channels
+      type: object
+      required:
+      - name
+      - channels
+      title: CampaignCreate
+      examples:
+      - channels:
+        - LINKEDIN
+        - WEB
+        name: Spring launch
+    CampaignList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CampaignOut'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        pageSize:
+          type: integer
+          title: Pagesize
+        total:
+          type: integer
+          title: Total
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      title: CampaignList
+    CampaignOut:
+      properties:
+        campaignId:
+          type: string
+          title: Campaignid
+        name:
+          type: string
+          title: Name
+        channels:
+          items:
+            $ref: '#/components/schemas/Channel'
+          type: array
+          title: Channels
+        status:
+          type: string
+          title: Status
+      type: object
+      required:
+      - campaignId
+      - name
+      - channels
+      - status
+      title: CampaignOut
+      examples:
+      - campaignId: cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43
+        channels:
+        - LINKEDIN
+        - WEB
+        name: Spring launch
+        status: CREATED
+    Channel:
+      type: string
+      enum:
+      - LINKEDIN
+      - INSTAGRAM
+      - TIKTOK
+      - WEB
+      title: Channel
+    ErrorDetail:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorDetail
+    ErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+        correlationId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correlationid
+      type: object
+      required:
+      - error
+      - correlationId
+      title: ErrorResponse
+    GenerateRequest:
+      properties:
+        includeMedia:
+          type: boolean
+          title: Includemedia
+          default: false
+      type: object
+      title: GenerateRequest
+      examples:
+      - includeMedia: true
+    JobAccepted:
+      properties:
+        jobId:
+          type: string
+          title: Jobid
+        status:
+          type: string
+          title: Status
+        statusUrl:
+          type: string
+          title: Statusurl
+      type: object
+      required:
+      - jobId
+      - status
+      - statusUrl
+      title: JobAccepted
+      examples:
+      - jobId: job_8b1e4d27c6a94f3e8d05a7c2e91f6b30
+        status: QUEUED
+        statusUrl: /api/v1/campaigns/cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43/jobs/job_8b1e4d27c6a94f3e8d05a7c2e91f6b30
+    JobOut:
+      properties:
+        jobId:
+          type: string
+          title: Jobid
+        campaignId:
+          type: string
+          title: Campaignid
+        status:
+          type: string
+          title: Status
+        includeMedia:
+          type: boolean
+          title: Includemedia
+        progress:
+          $ref: '#/components/schemas/Progress'
+        tasks:
+          items:
+            $ref: '#/components/schemas/TaskOut'
+          type: array
+          title: Tasks
+        createdAt:
+          type: string
+          format: date-time
+          title: Createdat
+        startedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Startedat
+        finishedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finishedat
+      type: object
+      required:
+      - jobId
+      - campaignId
+      - status
+      - includeMedia
+      - progress
+      - tasks
+      - createdAt
+      - startedAt
+      - finishedAt
+      title: JobOut
+    ManifestItem:
+      properties:
+        taskId:
+          type: string
+          title: Taskid
+        channel:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Channel
+        assetKind:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Assetkind
+        status:
+          type: string
+          title: Status
+        errorCode:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Errorcode
+      type: object
+      required:
+      - taskId
+      - channel
+      - assetKind
+      - status
+      - errorCode
+      title: ManifestItem
+    PackageOut:
+      properties:
+        jobId:
+          type: string
+          title: Jobid
+        jobStatus:
+          type: string
+          title: Jobstatus
+        url:
+          type: string
+          title: Url
+        expiresAt:
+          type: string
+          title: Expiresat
+        manifest:
+          items:
+            $ref: '#/components/schemas/ManifestItem'
+          type: array
+          title: Manifest
+      type: object
+      required:
+      - jobId
+      - jobStatus
+      - url
+      - expiresAt
+      - manifest
+      title: PackageOut
+    Progress:
+      properties:
+        total:
+          type: integer
+          title: Total
+        succeeded:
+          type: integer
+          title: Succeeded
+        failed:
+          type: integer
+          title: Failed
+        pending:
+          type: integer
+          title: Pending
+      type: object
+      required:
+      - total
+      - succeeded
+      - failed
+      - pending
+      title: Progress
+    RetryRequest:
+      properties:
+        jobId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Jobid
+        failedAssetIds:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 50
+          - type: 'null'
+          title: Failedassetids
+      type: object
+      title: RetryRequest
+      examples:
+      - failedAssetIds:
+        - task_c47a9e13b2d84f6a9e0c3b75d18a2f64
+        jobId: job_8b1e4d27c6a94f3e8d05a7c2e91f6b30
+    TaskError:
+      properties:
+        code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code
+        message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Message
+      type: object
+      required:
+      - code
+      - message
+      title: TaskError
+    TaskOut:
+      properties:
+        taskId:
+          type: string
+          title: Taskid
+        taskType:
+          type: string
+          title: Tasktype
+        channel:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Channel
+        assetKind:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Assetkind
+        status:
+          type: string
+          title: Status
+        attempt:
+          type: integer
+          title: Attempt
+        run:
+          type: integer
+          title: Run
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/TaskError'
+          - type: 'null'
+      type: object
+      required:
+      - taskId
+      - taskType
+      - channel
+      - assetKind
+      - status
+      - attempt
+      - run
+      - error
+      title: TaskOut
+  securitySchemes:
+    bearerAuth:
+      type: http
+      description: RS256 access token issued by the Auth service, with the marketing_user role.
+      scheme: bearer
+      bearerFormat: JWT

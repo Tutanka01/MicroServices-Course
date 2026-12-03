@@ -4,10 +4,11 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.responses import errors
 from app.core.metrics import IDEMPOTENT_REPLAYS, JOBS_CREATED
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
@@ -56,21 +57,63 @@ class JobOut(BaseModel):
 
 
 class GenerateRequest(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"includeMedia": True}]})
+
     includeMedia: bool = False
 
 
 class JobAccepted(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "jobId": "job_8b1e4d27c6a94f3e8d05a7c2e91f6b30",
+                    "status": "QUEUED",
+                    "statusUrl": "/api/v1/campaigns/cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43"
+                    "/jobs/job_8b1e4d27c6a94f3e8d05a7c2e91f6b30",
+                }
+            ]
+        }
+    )
+
     jobId: str
     status: str
     statusUrl: str
 
 
 class RetryRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "jobId": "job_8b1e4d27c6a94f3e8d05a7c2e91f6b30",
+                    "failedAssetIds": ["task_c47a9e13b2d84f6a9e0c3b75d18a2f64"],
+                }
+            ]
+        }
+    )
+
     jobId: str | None = None  # default: the latest finished job of the campaign
     failedAssetIds: list[str] | None = Field(default=None, max_length=50)  # default: all failed
 
 
-@router.post("/{campaign_id}/generate", status_code=202)
+@router.post(
+    "/{campaign_id}/generate",
+    status_code=202,
+    summary="Start a generation job",
+    responses=errors(
+        400,
+        404,
+        409,
+        429,
+        503,
+        e400="Missing or invalid Idempotency-Key, or invalid body.",
+        e409="Brief not analysed, brand profile incomplete, no active guideline for a channel, "
+        "or the Idempotency-Key was used with a different request.",
+        e429="The company already has 100 queued jobs (BR6).",
+        e503="The Auth or Best Practices service is unavailable.",
+    ),  # fmt: skip
+)
 async def generate(
     campaign_id: str,
     request: Request,
@@ -79,6 +122,9 @@ async def generate(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     body: GenerateRequest | None = None,
 ) -> JobAccepted:
+    """Create a job with one task per asset of the campaign channels, pinning the brand profile
+    and guideline versions (BR5). Repeating the same Idempotency-Key returns the same job.
+    Poll its statusUrl."""
     key = idempotency.require_key(idempotency_key)
     body = body or GenerateRequest()
     ttl_hours = request.app.state.settings.idempotency_key_ttl_hours
@@ -138,7 +184,11 @@ def _task_out(task: Task) -> TaskOut:
     )
 
 
-@router.get("/{campaign_id}/jobs/{job_id}")
+@router.get(
+    "/{campaign_id}/jobs/{job_id}",
+    summary="Get a job and the status of its tasks",
+    responses=errors(404),
+)
 async def get_job(
     campaign_id: str,
     job_id: str,
@@ -168,7 +218,20 @@ async def get_job(
     )
 
 
-@router.post("/{campaign_id}/retry", status_code=202)
+@router.post(
+    "/{campaign_id}/retry",
+    status_code=202,
+    summary="Retry the failed assets of a finished job",
+    responses=errors(
+        400,
+        404,
+        409,
+        429,
+        e409="The job is not finished, has nothing to retry, is already being retried, "
+        "or an asset in failedAssetIds did not fail.",
+        e429="The company already has 100 queued jobs (BR6).",
+    ),  # fmt: skip
+)
 async def retry(
     campaign_id: str,
     request: Request,

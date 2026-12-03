@@ -1,8 +1,7 @@
 """Liveness and readiness endpoints (Table 12).
 
 - GET /health/live: the process is running.
-- GET /health/ready: every registered dependency check passes
-  (the SQLite file and the RabbitMQ connection are added in later commits).
+- GET /health/ready: every registered dependency check passes (SQLite and RabbitMQ).
 """
 
 import asyncio
@@ -28,13 +27,17 @@ def add_readiness_check(app: FastAPI, name: str, check: ReadinessCheck) -> None:
     app.state.readiness_checks[name] = check
 
 
-@router.get("/live")
+@router.get("/live", summary="Liveness probe")
 async def live() -> dict[str, str]:
     """Return 200 while the process is running."""
     return {"status": "ok"}
 
 
-@router.get("/ready")
+@router.get(
+    "/ready",
+    summary="Readiness probe",
+    responses={503: {"description": "A dependency check failed."}},
+)
 async def ready(request: Request, response: Response) -> dict[str, object]:
     """Return 200 when every dependency check passes, 503 otherwise."""
     checks: dict[str, ReadinessCheck] = request.app.state.readiness_checks

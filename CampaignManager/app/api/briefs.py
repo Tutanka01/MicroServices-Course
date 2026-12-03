@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
+from app.api.responses import errors
 from app.core.errors import ValidationFailedError
 from app.core.metrics import BRIEFS_UPLOADED
 from app.core.security import CurrentUser, require_role
@@ -64,13 +65,30 @@ class AnalysisOut(BaseModel):
     analysedAt: datetime | None
 
 
-@router.post("/{campaign_id}/brief", status_code=202, openapi_extra=_MULTIPART_BODY)
+@router.post(
+    "/{campaign_id}/brief",
+    status_code=202,
+    summary="Upload the campaign brief",
+    openapi_extra=_MULTIPART_BODY,
+    responses=errors(
+        400,
+        404,
+        413,
+        415,
+        429,
+        503,
+        e429="More than 60 uploads in the last hour for the company (BR6).",
+        e503="The File Service or the message broker is unavailable.",
+    ),  # fmt: skip
+)
 async def upload_brief(
     campaign_id: str,
     request: Request,
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> BriefOut:
+    """Store the brief (pdf, docx, pptx, txt or md, up to 20 MB) and start its analysis.
+    Poll GET /analysis until it is ANALYSED or FAILED. A new brief replaces the previous one."""
     settings = request.app.state.settings
     max_bytes = settings.max_brief_size_bytes
 
@@ -116,7 +134,11 @@ async def upload_brief(
     )
 
 
-@router.get("/{campaign_id}/analysis")
+@router.get(
+    "/{campaign_id}/analysis",
+    summary="Get the analysis of the latest brief",
+    responses=errors(404, e404="Campaign not found, or no brief uploaded yet."),
+)
 async def get_analysis(
     campaign_id: str,
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],

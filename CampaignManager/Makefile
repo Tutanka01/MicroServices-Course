@@ -3,7 +3,7 @@
 PYTHON ?= python
 PORT   ?= 8080
 
-.PHONY: help install run test fmt fmt-check lint secrets vuln check clean
+.PHONY: help install run test fmt fmt-check lint secrets vuln openapi check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,6 +32,9 @@ secrets: ## Scan this folder for committed secrets
 
 vuln: ## Check dependencies for known vulnerabilities
 	$(PYTHON) -m pip_audit -r requirements.txt
+
+openapi: ## Export the OpenAPI contract to docs/openapi.yaml
+	$(PYTHON) scripts/export_openapi.py
 
 check: fmt-check lint test secrets ## Run every check required before a commit
 

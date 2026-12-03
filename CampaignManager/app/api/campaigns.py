@@ -3,9 +3,10 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.responses import errors
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
 from app.db.models import Campaign
@@ -18,6 +19,10 @@ MARKETING_USER = require_role("marketing_user")
 
 
 class CampaignCreate(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"name": "Spring launch", "channels": ["LINKEDIN", "WEB"]}]}
+    )
+
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     channels: list[Channel] = Field(min_length=1)
 
@@ -28,6 +33,19 @@ class CampaignCreate(BaseModel):
 
 
 class CampaignOut(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "campaignId": "cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43",
+                    "name": "Spring launch",
+                    "channels": ["LINKEDIN", "WEB"],
+                    "status": "CREATED",
+                }
+            ]
+        }
+    )
+
     campaignId: str
     name: str
     channels: list[Channel]
@@ -50,7 +68,7 @@ def _to_out(campaign: Campaign) -> CampaignOut:
     )
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, summary="Create a campaign", responses=errors(400))
 async def create_campaign(
     body: CampaignCreate,
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],
@@ -63,7 +81,7 @@ async def create_campaign(
     return _to_out(campaign)
 
 
-@router.get("")
+@router.get("", summary="List the campaigns of the company", responses=errors(400))
 async def list_campaigns(
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -78,7 +96,7 @@ async def list_campaigns(
     )
 
 
-@router.get("/{campaign_id}")
+@router.get("/{campaign_id}", summary="Get a campaign", responses=errors(404))
 async def get_campaign(
     campaign_id: str,
     user: Annotated[CurrentUser, Depends(MARKETING_USER)],
