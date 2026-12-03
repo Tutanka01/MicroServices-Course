@@ -1,0 +1,38 @@
+# Static configuration of the Brightfield API gateway (Traefik v3.6, SAD ADR-04).
+# Read once when Traefik starts: changing it needs a restart. Routes are dynamic and come
+# from the Docker labels of each service and from the files in dynamic/.
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":80"
+  websecure:
+    address: ":443"
+  # Internal only: ping now, Prometheus metrics later. Never published by compose.
+  metrics:
+    address: ":8082"
+
+providers:
+  docker:
+    endpoint: unix:///var/run/docker.sock  # mounted read-only
+    # Only containers with the label traefik.enable=true are routed: a new service is
+    # never exposed by accident.
+    exposedByDefault: false
+    # The network Traefik uses to reach the containers (they may be on others too).
+    network: backend
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# GET :8082/ping, used by `traefik healthcheck --ping` in the image HEALTHCHECK.
+ping:
+  entryPoint: metrics
+
+# No `api:` section: the dashboard and the API of Traefik stay off.
+
+log:
+  level: INFO
+  format: json
