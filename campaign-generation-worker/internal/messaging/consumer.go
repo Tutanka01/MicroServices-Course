@@ -21,17 +21,87 @@ type ConsumerConfig struct {
 	Prefetch int
 	// Tag names the consumer in the management UI.
 	Tag string
+	// Tasks tracks the deliveries in progress. Several consumers, and the
+	// consumers of successive connections, may share it, so that their owner can
+	// wait for every task before it stops. Nil means a tracker of this call only.
+	Tasks *Tasks
 }
 
+// Tasks counts tasks running in their own goroutines. Unlike sync.WaitGroup,
+// a task may start while another goroutine waits: two consumers share one
+// Tasks, and one may stop while the other still receives deliveries. The
+// zero value is ready to use.
+type Tasks struct {
+	mu   sync.Mutex
+	n    int
+	idle chan struct{} // closed when n drops to 0; nil while n is 0
+}
+
+// closedChan is the Idle channel when no task runs.
+var closedChan = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+// Go runs f in a new goroutine, counted until it returns.
+func (t *Tasks) Go(f func()) {
+	t.mu.Lock()
+	if t.n == 0 {
+		t.idle = make(chan struct{})
+	}
+	t.n++
+	t.mu.Unlock()
+	go func() {
+		defer t.done()
+		f()
+	}()
+}
+
+func (t *Tasks) done() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.n--
+	if t.n == 0 {
+		close(t.idle)
+		t.idle = nil
+	}
+}
+
+// Idle returns a channel closed once no task runs (at once if none runs now).
+func (t *Tasks) Idle() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.n == 0 {
+		return closedChan
+	}
+	return t.idle
+}
+
+// Running returns how many tasks run now.
+func (t *Tasks) Running() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.n
+}
+
+// Wait waits until no task runs.
+func (t *Tasks) Wait() { <-t.Idle() }
+
 // Consume consumes cfg.Queue on its own channel and calls handle for each
-// delivery, each in its own goroutine. handle must settle the delivery (ack or
-// nack); it gets a context that is NOT cancelled when ctx is, so that a
-// shutdown never cuts a task in the middle.
+// delivery, each in its own goroutine counted in cfg.Tasks. handle must settle
+// the delivery (ack or nack); it gets a context that is NOT cancelled when ctx
+// is, so that a shutdown never cuts a task in the middle.
 //
-// When ctx is done, Consume cancels the consumer, waits for the deliveries in
-// progress, closes the channel (the broker requeues the deliveries prefetched
-// but not handled) and returns nil. If the broker ends the consumer first, it
-// waits the same way and returns an error wrapping ErrConsumerStopped.
+// When ctx is done, Consume cancels the consumer, waits for every task of
+// cfg.Tasks (or until the broker closes the channel), closes the channel (the
+// broker requeues the deliveries prefetched but not handled) and returns nil.
+//
+// If the broker ends the consumer first, Consume returns at once an error
+// wrapping ErrConsumerStopped, without waiting for the tasks: the channel is
+// gone, their acks will fail and the broker redelivers them, so waiting would
+// only delay the reconnection. They go on in their goroutines; the owner of
+// cfg.Tasks waits for them.
 func Consume(ctx context.Context, conn *amqp.Connection, cfg ConsumerConfig,
 	handle func(ctx context.Context, d amqp.Delivery),
 ) error {
@@ -50,15 +120,22 @@ func Consume(ctx context.Context, conn *amqp.Connection, cfg ConsumerConfig,
 		return fmt.Errorf("consume %s: %w", cfg.Queue, err)
 	}
 
+	tasks := cfg.Tasks
+	if tasks == nil {
+		tasks = &Tasks{}
+	}
 	taskCtx := context.WithoutCancel(ctx)
-	var inFlight sync.WaitGroup
-	// Runs before the deferred ch.Close: handlers need the channel to settle.
-	defer inFlight.Wait()
-
 	for {
 		select {
 		case <-ctx.Done():
 			_ = ch.Cancel(cfg.Tag, false)
+			// Before the deferred ch.Close: the tasks need the channel to
+			// settle. Unless it is gone (connection lost while stopping, e.g.
+			// the other consumer failed): then they can no longer settle on it.
+			select {
+			case <-tasks.Idle():
+			case <-closed: //nolint:errcheck // the close reason does not matter here
+			}
 			return nil
 		case d, ok := <-deliveries:
 			if !ok {
@@ -72,7 +149,7 @@ func Consume(ctx context.Context, conn *amqp.Connection, cfg ConsumerConfig,
 				}
 				return fmt.Errorf("consume %s: %w: %s", cfg.Queue, ErrConsumerStopped, reason)
 			}
-			inFlight.Go(func() { handle(taskCtx, d) })
+			tasks.Go(func() { handle(taskCtx, d) })
 		}
 	}
 }

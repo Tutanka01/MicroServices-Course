@@ -74,6 +74,9 @@ func TestAMQPConnectedFollowsTheConnection(t *testing.T) {
 	m := metrics.New(metrics.Build{}, connected.Load)
 
 	assert.Contains(t, scrape(t, m), "gw_amqp_connected 0")
+	assert.Contains(t, scrape(t, m), "gw_amqp_reconnects_total 0")
+	m.AMQPReconnected()
+	assert.Contains(t, scrape(t, m), "gw_amqp_reconnects_total 1")
 	connected.Store(true)
 	assert.Contains(t, scrape(t, m), "gw_amqp_connected 1")
 	connected.Store(false)

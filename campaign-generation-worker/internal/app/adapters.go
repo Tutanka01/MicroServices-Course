@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strconv"
+	"sync/atomic"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -17,11 +19,32 @@ type deliveryAck struct{ d amqp.Delivery }
 func (a deliveryAck) Ack() error              { return a.d.Ack(false) }
 func (a deliveryAck) Nack(requeue bool) error { return a.d.Nack(false, requeue) }
 
-// publisher adapts messaging.Publisher to task.Publisher.
-type publisher struct{ p *messaging.Publisher }
+// errNotConnected is the publish error while no connection is open: the
+// processor retries the publish within its budget, so a task in progress
+// survives a short broker outage.
+var errNotConnected = errors.New("rabbitmq not connected")
 
-func (p publisher) PublishResult(ctx context.Context, m task.Message) error {
-	return p.p.Publish(ctx, messaging.Publishing{
+// publisher adapts the messaging.Publisher of the current connection to
+// task.Publisher. It is swapped on each (re)connection.
+type publisher struct {
+	p atomic.Pointer[messaging.Publisher]
+}
+
+func (p *publisher) set(pub *messaging.Publisher) { p.p.Store(pub) }
+
+func (p *publisher) current() (*messaging.Publisher, error) {
+	if pub := p.p.Load(); pub != nil {
+		return pub, nil
+	}
+	return nil, errNotConnected
+}
+
+func (p *publisher) PublishResult(ctx context.Context, m task.Message) error {
+	pub, err := p.current()
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, messaging.Publishing{
 		Exchange:      messaging.ExchangeResults,
 		RoutingKey:    messaging.ResultsRoutingKey,
 		MessageID:     m.MessageID,
@@ -30,8 +53,12 @@ func (p publisher) PublishResult(ctx context.Context, m task.Message) error {
 	})
 }
 
-func (p publisher) PublishRetry(ctx context.Context, m task.Message, r task.Retry) error {
-	return p.p.Publish(ctx, messaging.Publishing{
+func (p *publisher) PublishRetry(ctx context.Context, m task.Message, r task.Retry) error {
+	pub, err := p.current()
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, messaging.Publishing{
 		Exchange:   messaging.ExchangeRetry,
 		RoutingKey: r.Queue, // the retry queue dead-letters the copy back to it
 		Headers: map[string]string{

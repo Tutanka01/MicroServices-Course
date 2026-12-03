@@ -14,8 +14,8 @@ The generation worker has two jobs, and no public API:
 > Status: text generation works end to end with the simulated LLM provider (`GW_LLM_PROVIDER=simulated`): profile and
 > guideline from auth-company and best-practices, prompt, generation with one repair, Markdown stored in file-service,
 > `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
-> dead-lettering, circuit breaker with deferrals). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
-> (`GW_LLM_PROVIDER=openai` stops the worker at startup), the reconnect supervisor and the bounded shutdown grace.
+> dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
+> (`GW_LLM_PROVIDER=openai` stops the worker at startup) and the bounded shutdown grace.
 
 ## Requirements
 
@@ -101,18 +101,29 @@ through Traefik.
 | Path | Answer |
 |---|---|
 | `GET /health/live` | `200 {"status":"ok"}` while the process serves HTTP. The Docker `HEALTHCHECK` uses it, so a RabbitMQ outage does not restart the container. |
-| `GET /health/ready` | `200` when the SQLite task log is writable, the RabbitMQ connection is open and the topology was found; otherwise `503 {"status":"unavailable","failed":["amqp","topology"]}`. The body names the failing checks and gives no other detail. |
+| `GET /health/ready` | `200` when the SQLite task log is writable, the RabbitMQ connection is open, the topology was found and both task queues are consumed; otherwise `503 {"status":"unavailable","failed":["amqp","topology","consumers"]}`. The body names the failing checks (`sqlite`, `amqp`, `topology`, `consumers`) and gives no other detail. |
 | `GET /metrics` | Prometheus metrics (own registry, `gw_` prefix) |
 
 The server starts before the worker connects to RabbitMQ and stops after the consumers have drained. When the
 broker cannot be reached, the worker retries the connection with a backoff from 1 s to 30 s. During that time,
-`/health/ready` answers 503 and `gw_amqp_connected` is 0. If the broker drops an open connection, the worker exits
-with code 1 and `restart: unless-stopped` starts it again (the reconnect supervisor comes in step 3.4).
+`/health/ready` answers 503 and `gw_amqp_connected` is 0.
+
+If the connection, a channel or a consumer is lost later (broker restart, network cut, consumer cancelled), the worker
+does not exit: it closes the connection, answers 503 on `/health/ready`, and connects again with the same backoff
+(counted in `gw_amqp_reconnects_total`, logged with `"event":"amqp_reconnected"`). Tasks in progress go on: their
+results are published once the worker is connected again (within the 30 s publish budget), but their deliveries can
+no longer be acknowledged on the lost channel, so RabbitMQ redelivers them and the task log replays the recorded
+outcome without running the task again.
+
+Manual check (dev broker, worker running on the host as above): `docker restart generation-worker-dev-rabbitmq-1`,
+then `/health/ready` answers 503 until the broker is back, then 200; `gw_amqp_reconnects_total` is 1, and a task
+published after the restart is processed.
 
 | Metric | Type | Labels |
 |---|---|---|
 | `gw_build_info` | gauge (always 1) | `version`, `go_version` |
 | `gw_amqp_connected` | gauge (1 when the connection is open) | none |
+| `gw_amqp_reconnects_total` | counter: successful connections after a lost one | none |
 | `gw_tasks_total` | counter: settled deliveries | `task_type`, `status` (protocol outcome: `succeeded`, `failed`, `retried`, `deferred`, `replayed`, `stale`, `requeued`, `dead_lettered`), `error_code` (empty when there is no error) |
 | `gw_task_duration_seconds` | histogram: handler duration of one attempt (buckets 0.25 s to 300 s) | `task_type` |
 | `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |

@@ -5,7 +5,7 @@
 // metric is added in the step that creates the behaviour it measures
 // (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
 // calls (step 2.2), attempts and publish failures (step 3.2), circuit breaker
-// (step 3.3).
+// (step 3.3), RabbitMQ reconnections (step 3.4).
 package metrics
 
 import (
@@ -67,6 +67,7 @@ type Metrics struct {
 	httpDuration *prometheus.HistogramVec
 
 	breakerTransitions *prometheus.CounterVec
+	amqpReconnects     prometheus.Counter
 	// breakerState returns the gauge value of the breaker state; nil until
 	// WatchBreaker (0, closed).
 	breakerState atomic.Pointer[func() float64]
@@ -110,6 +111,10 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Help:    "Duration of calls to internal services until the response headers, in seconds.",
 			Buckets: HTTPDurationBuckets,
 		}, []string{"dependency"}),
+		amqpReconnects: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "gw_amqp_reconnects_total",
+			Help: "Successful RabbitMQ connections after a lost one.",
+		}),
 		breakerTransitions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gw_circuit_breaker_transitions_total",
 			Help: "State changes of the LLM circuit breaker, by new state.",
@@ -143,7 +148,7 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	})
 
 	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.attempts, m.publishFailures,
-		m.httpRequests, m.httpDuration, m.breakerTransitions, buildInfo, connected, breakerState)
+		m.httpRequests, m.httpDuration, m.breakerTransitions, m.amqpReconnects, buildInfo, connected, breakerState)
 
 	// Export the series of every task type from the start (at 0), so that
 	// dashboards and rate() see them before the first task.
@@ -160,6 +165,9 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	}
 	return m
 }
+
+// AMQPReconnected counts a successful reconnection to RabbitMQ.
+func (m *Metrics) AMQPReconnected() { m.amqpReconnects.Inc() }
 
 // WatchBreaker makes gw_circuit_breaker_state follow state, called at each
 // scrape (so an open breaker whose open time is over shows as half-open).
