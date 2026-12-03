@@ -1,13 +1,29 @@
 """Auth & Company Service - entry point of the FastAPI application."""
 
+import json
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 
+from app.auth import MARKETING_USER, CurrentUser, require_roles
 from app.config import load_settings
-from app.db import EmailAlreadyRegistered, create_company_with_user, find_user_by_email, init_db
+from app.db import (
+    EmailAlreadyRegistered,
+    create_company_with_user,
+    find_user_by_email,
+    get_current_profile,
+    init_db,
+)
 from app.errors import ApiError, register_error_handlers
-from app.models import LoginRequest, LoginResponse, PublicKeyResponse, RegisterRequest, RegisterResponse
+from app.models import (
+    BrandProfileResponse,
+    LoginRequest,
+    LoginResponse,
+    PublicKeyResponse,
+    RegisterRequest,
+    RegisterResponse,
+)
 from app.passwords import hash_password, verify_password
 from app.tokens import (
     ALGORITHM,
@@ -26,6 +42,8 @@ async def lifespan(app: FastAPI):
     init_db(settings.database_path)
     # Without its signing key the service cannot work: stop now with a clear message
     app.state.private_key = load_private_key(settings.jwt_private_key_path)
+    # The public half checks the tokens of the protected endpoints
+    app.state.public_key = public_key_pem(app.state.private_key)
     # Used when the email does not exist, so that answer takes as long as a wrong password
     app.state.dummy_hash = hash_password("not-a-real-password", settings.bcrypt_rounds)
     yield
@@ -84,6 +102,31 @@ def login(body: LoginRequest, request: Request) -> LoginResponse:
 @app.get("/internal/v1/auth/public-key", tags=["internal"])
 def get_public_key(request: Request) -> PublicKeyResponse:
     """getPublicKey() of IAuth: the key that checks the tokens (it is not secret)."""
-    return PublicKeyResponse(
-        kid=KEY_ID, algorithm=ALGORITHM, publicKeyPem=public_key_pem(request.app.state.private_key)
+    return PublicKeyResponse(kid=KEY_ID, algorithm=ALGORITHM, publicKeyPem=request.app.state.public_key)
+
+
+def to_profile_response(row: dict) -> BrandProfileResponse:
+    """Turn a brand_profile_versions row into the API shape."""
+    return BrandProfileResponse(
+        companyId=row["company_id"],
+        version=row["version"],
+        name=row["name"],
+        logoFileId=row["logo_file_id"],
+        colours=json.loads(row["colours"]),
+        mission=row["mission"],
+        vision=row["vision"],
+        background=row["background"],
+        updatedAt=row["created_at"],
     )
+
+
+@app.get("/api/v1/company/profile", tags=["company"])
+def get_company_profile(
+    user: Annotated[CurrentUser, Depends(require_roles(MARKETING_USER))],
+) -> BrandProfileResponse:
+    """The current brand profile of the caller's company (FR3). The company comes only from the token."""
+    settings = load_settings()
+    row = get_current_profile(settings.database_path, user.company_id)
+    if row is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "Brand profile not found.")
+    return to_profile_response(row)

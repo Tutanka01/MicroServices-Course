@@ -134,3 +134,19 @@ def find_user_by_email(database_path: str, email: str) -> dict | None:
     finally:
         connection.close()
     return dict(row) if row else None
+
+
+
+
+def get_current_profile(database_path: str, company_id: str) -> dict | None:
+    """Return the current brand profile version of a company, or None."""
+    connection = connect(database_path)
+    try:
+        row = connection.execute(
+            "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+            "created_at FROM brand_profile_versions WHERE company_id = ? AND is_current = 1",
+            (company_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None

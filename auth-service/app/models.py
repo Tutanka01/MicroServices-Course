@@ -71,3 +71,19 @@ class PublicKeyResponse(BaseModel):
     kid: str
     algorithm: str
     publicKeyPem: str
+
+
+
+
+class BrandProfileResponse(BaseModel):
+    """One version of the brand profile of a company (FR3)."""
+
+    companyId: str
+    version: str
+    name: str
+    logoFileId: str | None
+    colours: list[str]
+    mission: str
+    vision: str
+    background: str
+    updatedAt: str
