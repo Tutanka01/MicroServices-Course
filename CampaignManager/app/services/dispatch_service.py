@@ -7,7 +7,8 @@ Each company has its own slots, so a company with many queued jobs never delays 
 Then every PENDING task of a RUNNING job is claimed and published:
 - claim: PENDING -> DISPATCHED, attempt 1, committed before publishing, so the two replicas
   never publish the same task;
-- publish: TEXT_GENERATION to campaign.generation, MEDIA_GENERATION to campaign.media;
+- publish: TEXT_GENERATION to campaign.generation, MEDIA_GENERATION to campaign.media, and
+  PACKAGING (once every asset is final, see job_service) to campaign.package;
 - a failed publish (broker down, queue full) puts the task back to PENDING for the next run.
 If the process dies between the claim and the ack, the task stays DISPATCHED without a
 message; the watchdog (commit 26) times it out.
@@ -20,15 +21,15 @@ from datetime import datetime
 
 import structlog
 from pydantic import ValidationError
-from sqlalchemy import func, literal_column, select, update
+from sqlalchemy import and_, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from app.core.errors import ServiceUnavailableError
 from app.core.metrics import TASKS_DISPATCHED
-from app.db.models import Job, Task, utcnow
+from app.db.models import Campaign, Job, Task, utcnow
 from app.domain.enums import JobStatus, TaskStatus, TaskType
-from app.messaging.broker import GENERATION_QUEUE, MEDIA_QUEUE, Broker
+from app.messaging.broker import GENERATION_QUEUE, MEDIA_QUEUE, PACKAGE_QUEUE, Broker
 from app.messaging.messages import (
     MAX_PROMPT_CHARS,
     BriefSummary,
@@ -37,16 +38,23 @@ from app.messaging.messages import (
     MediaInput,
     MediaRequested,
     Outgoing,
+    PackageAsset,
+    PackageAssetError,
+    PackageInput,
+    PackageRequested,
 )
 from app.messaging.publisher import publish
+from app.services import job_service
 
 ACTIVE = (JobStatus.RUNNING.value, JobStatus.PACKAGING.value)  # jobs that hold a slot
-QUEUES = {
+ASSET_QUEUES = {
     TaskType.TEXT_GENERATION.value: GENERATION_QUEUE,
     TaskType.MEDIA_GENERATION.value: MEDIA_QUEUE,
 }
+QUEUES = {**ASSET_QUEUES, TaskType.PACKAGING.value: PACKAGE_QUEUE}
 INVALID_TASK_CODE = "INVALID_MESSAGE"
 INVALID_TASK_MESSAGE = "The task could not be prepared."
+UNKNOWN_FAILURE = ("INTERNAL_ERROR", "The asset could not be generated.")
 
 log = structlog.get_logger()
 
@@ -93,7 +101,8 @@ async def start_queued_jobs(session: AsyncSession, max_running: int) -> list[str
 async def dispatch_pending_tasks(
     sessionmaker: async_sessionmaker, broker: Broker, timeout_s: float, batch_size: int
 ) -> int:
-    """Claim and publish up to `batch_size` PENDING tasks of RUNNING jobs, oldest job first.
+    """Claim and publish up to `batch_size` PENDING tasks, oldest job first: asset tasks of
+    RUNNING jobs and packaging tasks of PACKAGING jobs.
 
     Stops at the first failed publish: the broker is the problem, the next run retries.
     """
@@ -103,9 +112,17 @@ async def dispatch_pending_tasks(
                 select(Task, Job)
                 .join(Job, Job.id == Task.job_id)
                 .where(
-                    Job.status == JobStatus.RUNNING.value,
                     Task.status == TaskStatus.PENDING.value,
-                    Task.task_type.in_(list(QUEUES)),
+                    or_(
+                        and_(
+                            Job.status == JobStatus.RUNNING.value,
+                            Task.task_type.in_(list(ASSET_QUEUES)),
+                        ),
+                        and_(
+                            Job.status == JobStatus.PACKAGING.value,
+                            Task.task_type == TaskType.PACKAGING.value,
+                        ),
+                    ),
                 )
                 .order_by(Job.started_at, Job.id, literal_column("tasks.rowid"))
                 .limit(batch_size)
@@ -115,11 +132,15 @@ async def dispatch_pending_tasks(
     published = 0
     for task, job in rows:
         try:
-            message = build_message(job, task)
+            if task.task_type == TaskType.PACKAGING.value:
+                async with sessionmaker() as session:
+                    message = await build_package_message(session, job, task)
+            else:
+                message = build_message(job, task)
         except ValidationError:
             log.exception("task_invalid", task_id=task.id, job_id=job.id)
             async with sessionmaker() as session:
-                await _fail_invalid_task(session, task.id)
+                await _fail_invalid_task(session, task.id, job.id)
             continue
         async with sessionmaker() as session:
             claimed_at = await _claim(session, task.id)
@@ -162,6 +183,46 @@ def build_message(job: Job, task: Task) -> Outgoing:
     )
 
 
+async def build_package_message(session: AsyncSession, job: Job, task: Task) -> PackageRequested:
+    """Every asset of the job, the failed ones with their error, for the ZIP and its manifest."""
+    campaign = await session.get(Campaign, job.campaign_id)
+    assets, _ = await job_service.job_tasks(session, job.id)
+    items = []
+    for asset in assets:
+        succeeded = asset.status == TaskStatus.SUCCEEDED.value
+        code, message = asset.error_code, asset.error_message
+        items.append(
+            PackageAsset(
+                task_id=asset.id,
+                task_type=asset.task_type,
+                channel=asset.channel,
+                asset_kind=asset.asset_kind,
+                status=TaskStatus.SUCCEEDED.value if succeeded else TaskStatus.FAILED.value,
+                guideline_version=(job.guideline_versions or {}).get(asset.channel),
+                file_id=(asset.output_file_ids or [None])[0] if succeeded else None,
+                error=None
+                if succeeded
+                else PackageAssetError(
+                    code=code or UNKNOWN_FAILURE[0], message=message or UNKNOWN_FAILURE[1]
+                ),
+            )
+        )
+    return PackageRequested(
+        job_id=job.id,
+        task_id=task.id,
+        campaign_id=job.campaign_id,
+        company_id=job.company_id,
+        run=task.run,
+        attempt=1,
+        correlation_id=job.id,
+        input=PackageInput(
+            campaign_name=campaign.name,
+            brand_profile_version=job.brand_profile_version,
+            assets=items,
+        ),
+    )
+
+
 def media_prompt(analysis: BriefSummary, channel: str) -> str:
     """A plain image prompt built from the brief analysis only (no user free text)."""
     parts = [f"Marketing image for a {channel.title()} campaign.", analysis.summary]
@@ -199,7 +260,7 @@ async def _release(session: AsyncSession, task_id: str, claimed_at: datetime) ->
     await session.commit()
 
 
-async def _fail_invalid_task(session: AsyncSession, task_id: str) -> None:
+async def _fail_invalid_task(session: AsyncSession, task_id: str, job_id: str) -> None:
     """A task whose message cannot be built would be retried forever: fail it instead."""
     now = utcnow()
     await session.execute(
@@ -208,4 +269,5 @@ async def _fail_invalid_task(session: AsyncSession, task_id: str) -> None:
         .values(status=TaskStatus.FAILED.value, error_code=INVALID_TASK_CODE,
                 error_message=INVALID_TASK_MESSAGE, finished_at=now, last_update_at=now)
     )  # fmt: skip
+    await job_service.advance_job(session, job_id)
     await session.commit()

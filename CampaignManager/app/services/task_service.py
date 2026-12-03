@@ -1,10 +1,12 @@
-"""Results of asset tasks (TEXT_GENERATION, MEDIA_GENERATION) and file compensation.
+"""Results of generation and packaging tasks, and file compensation.
 
 Only a result of the task's current run moves it, and only while the task is not final:
 - started: records the attempt the worker is on (the watchdog times each attempt);
-- succeeded: SUCCEEDED with its output file ids; the first one also dates the job's first asset;
+- succeeded: SUCCEEDED with its output file ids; the first asset also dates the job's first
+  asset, and a packaging success gives the job its package file;
 - failed: FAILED with the worker's code and user-safe message.
 A final state is never changed, and a result of an older run (the user retried) is ignored.
+Every final state moves the job on (job_service.advance_job) in the same transaction.
 
 Compensation (D7): files that a result produced but that will never be used are deleted from
 the File Service with DELETE /internal/v1/files?companyId&taskId&run:
@@ -19,7 +21,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.files import FilesClient
@@ -28,8 +30,14 @@ from app.core.metrics import FILES_COMPENSATED
 from app.db.models import Job, Task, utcnow
 from app.domain.enums import TaskStatus, TaskType
 from app.messaging.messages import FAILED, STARTED, SUCCEEDED, ResultEvent
+from app.services import job_service
 
-TASK_TYPES = (TaskType.TEXT_GENERATION.value, TaskType.MEDIA_GENERATION.value)
+TASK_TYPES = (
+    TaskType.TEXT_GENERATION.value,
+    TaskType.MEDIA_GENERATION.value,
+    TaskType.PACKAGING.value,
+)
+PACKAGE_KIND = "PACKAGE"
 NOT_FINAL = (TaskStatus.PENDING.value, TaskStatus.DISPATCHED.value)
 NO_OUTPUT_CODE = "OUTPUT_MISSING"
 NO_OUTPUT_MESSAGE = "The asset could not be generated."
@@ -86,11 +94,14 @@ class TaskResults:
             task.status = TaskStatus.SUCCEEDED.value
             task.output_file_ids = [asset.file_id for asset in event.assets]
             task.error_code = task.error_message = None
-            await session.execute(
-                update(Job)
-                .where(Job.id == task.job_id, Job.first_asset_at.is_(None))
-                .values(first_asset_at=now)
-            )
+            if task.task_type == TaskType.PACKAGING.value:
+                package = next((a for a in event.assets if a.kind == PACKAGE_KIND), event.assets[0])
+                values = {"package_file_id": package.file_id}
+                condition = Job.id == task.job_id
+            else:
+                values = {"first_asset_at": now}
+                condition = and_(Job.id == task.job_id, Job.first_asset_at.is_(None))
+            await session.execute(update(Job).where(condition).values(**values))
             compensation = None
         else:  # failed, or a success without any file
             task.status = TaskStatus.FAILED.value
@@ -101,6 +112,7 @@ class TaskResults:
             compensation = self._compensation(event)
         task.attempt = max(task.attempt, event.attempt)
         task.finished_at = task.last_update_at = now
+        await job_service.advance_job(session, task.job_id)
         return compensation
 
     def _compensation(self, event: ResultEvent) -> AfterCommit:

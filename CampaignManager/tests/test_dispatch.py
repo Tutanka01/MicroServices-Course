@@ -167,10 +167,11 @@ def test_a_task_already_dispatched_is_not_sent_again() -> None:
 def test_a_task_that_cannot_be_built_fails_instead_of_looping() -> None:
     broker = FakeBroker()
 
-    _, tasks = _run(_job("job_1", snapshot={"summary": "no key messages"}), passes=(broker,))
+    jobs, tasks = _run(_job("job_1", snapshot={"summary": "no key messages"}), passes=(broker,))
 
     assert broker.published == []
     assert {(t.status, t.error_code) for t in tasks.values()} == {("FAILED", "INVALID_MESSAGE")}
+    assert jobs["job_1"].status == "FAILED"  # nothing left to wait for or to package
 
 
 def test_the_prompt_is_built_from_the_analysis_and_capped() -> None:

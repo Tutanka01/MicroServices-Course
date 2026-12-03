@@ -37,6 +37,13 @@ FILES_COMPENSATED = Counter(
     "Deletes of unused task files in the File Service, by outcome (done, failed).",
     ["outcome"],
 )
+JOBS_FINISHED = Counter("jobs_finished_total", "Jobs that reached a final status.", ["status"])
+JOB_DURATION = Histogram(
+    "job_duration_seconds",
+    "From job creation to its final status.",
+    ["status"],
+    buckets=(10, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600),
+)
 JOBS_BY_STATUS = Gauge("jobs", "Jobs per status, all companies, read at scrape time.", ["status"])
 
 UNMATCHED_ROUTE = "unmatched"
