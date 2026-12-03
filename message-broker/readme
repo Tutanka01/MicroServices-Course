@@ -1,0 +1,17 @@
+# Message Broker (RabbitMQ)
+
+Shared RabbitMQ topology definitions for local development and demo environments:
+
+- `definitions.json`: standard retry delays (`10s`, `60s`, `300s`).
+- `definitions.demo.json`: scaled-down retry delays (`167ms`, `1000ms`, `5000ms`) for demo mode.
+
+## Topology Summary
+
+- **Work queues:** `campaign.analysis`, `campaign.generation`, `campaign.media`, `campaign.package`
+- **Results exchange & queue:** `campaign.results` (`fanout` exchange bound to the `campaign.results` queue). Workers publish lifecycle events (`campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed`) to the `campaign.results` exchange rather than the default exchange.
+- **Retry exchange & queues:** `campaign.retry` (`headers` exchange matching `retry-delay`) routing to `campaign.retry.10s`, `campaign.retry.60s`, and `campaign.retry.300s`.
+- **Dead-letter queue:** `campaign.dead-letter`.
+
+## Security Note on `password_hash` Values
+
+The `password_hash` entries committed in `definitions.json` and `definitions.demo.json` are **local development and demo credentials only**. They are never used in staging or production environments, where broker credentials must be injected via secret management / environment configuration.
