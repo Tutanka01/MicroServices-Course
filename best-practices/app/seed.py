@@ -5,35 +5,53 @@ from datetime import datetime, timezone
 
 from app.db import connect
 
-# Example starting rules for each channel (to be confirmed with the team).
+# Example starting rules for each channel (values to be confirmed with the team).
+# rules: free text for the LLM. formatSpecifications: limits the generation-worker checks.
 # The platform administrator will publish better versions later (v2, v3...).
 INITIAL_GUIDELINES = {
     "LINKEDIN": {
-        "rules": {"tone": "professional", "maxHashtags": 3, "emojis": "minimal", "callToAction": True},
+        "rules": [
+            "Use a professional tone.",
+            "Open with a strong first line.",
+            "Use emojis sparingly.",
+            "End with a call to action.",
+        ],
         "formatSpecifications": {
-            "post": {"maxChars": 3000},
-            "image": {"aspectRatio": "1.91:1", "minWidthPx": 1200},
+            "POST": {"maxChars": 3000, "maxHashtags": 3},
+            "ARTICLE": {"minWords": 600, "maxWords": 2000},
         },
     },
     "INSTAGRAM": {
-        "rules": {"tone": "friendly", "maxHashtags": 5, "emojis": "allowed", "callToAction": True},
+        "rules": [
+            "Use a friendly, visual tone.",
+            "Put the key message in the first line.",
+            "End with a call to action.",
+        ],
         "formatSpecifications": {
-            "caption": {"maxChars": 2200},
-            "image": {"aspectRatio": "4:5"},
-            "reel": {"aspectRatio": "9:16", "maxSeconds": 180},
+            "CAPTION": {"maxChars": 2200},
+            "HASHTAGS": {"minHashtags": 3, "maxHashtags": 5},
         },
     },
     "TIKTOK": {
-        "rules": {"tone": "casual", "hookWithinSeconds": 3, "maxHashtags": 5},
+        "rules": [
+            "Use a casual tone.",
+            "Hook the viewer in the first 3 seconds.",
+            "Keep sentences short and easy to say out loud.",
+        ],
         "formatSpecifications": {
-            "video": {"aspectRatio": "9:16", "maxSeconds": 600},
-            "caption": {"maxChars": 4000},
+            "VIDEO_SCRIPT": {"maxWords": 450},
+            "CAPTION": {"maxChars": 2200, "maxHashtags": 5},
         },
     },
     "WEB": {
-        "rules": {"tone": "informative", "seo": {"titleMaxChars": 60, "metaDescriptionMaxChars": 160}},
+        "rules": [
+            "Use an informative tone.",
+            "Use headings to organise the article.",
+            "Include the main keyword in the first paragraph.",
+        ],
         "formatSpecifications": {
-            "blogArticle": {"minWords": 600, "maxWords": 1500, "useHeadings": True},
+            "BLOG_ARTICLE": {"minWords": 600, "maxWords": 1500},
+            "META_DESCRIPTION": {"maxChars": 160},
         },
     },
 }

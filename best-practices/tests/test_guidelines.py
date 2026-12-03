@@ -9,7 +9,8 @@ def test_returns_the_active_guideline_of_a_channel(client, auth_headers):
     assert body["channel"] == "LINKEDIN"
     assert body["version"] == "v1"
     assert body["active"] is True
-    assert body["formatSpecifications"]["post"]["maxChars"] == 3000
+    assert body["formatSpecifications"]["POST"] == {"maxChars": 3000, "maxHashtags": 3}
+    assert all(isinstance(rule, str) for rule in body["rules"])
 
 
 def test_returns_a_pinned_version(client, auth_headers):

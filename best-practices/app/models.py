@@ -1,9 +1,8 @@
-"""Data shapes of the API: allowed channels and response bodies."""
+"""Data shapes of the API: allowed channels, asset kinds and response bodies."""
 
 from enum import StrEnum
-from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Channel(StrEnum):
@@ -15,13 +14,53 @@ class Channel(StrEnum):
     WEB = "WEB"
 
 
+class AssetKind(StrEnum):
+    """Text assets generated for the channels (same names as the generation-worker)."""
+
+    POST = "POST"
+    ARTICLE = "ARTICLE"
+    CAPTION = "CAPTION"
+    HASHTAGS = "HASHTAGS"
+    VIDEO_SCRIPT = "VIDEO_SCRIPT"
+    BLOG_ARTICLE = "BLOG_ARTICLE"
+    META_DESCRIPTION = "META_DESCRIPTION"
+
+
+# Which assets each channel has (generation-worker catalogue, agreed with the campaign-manager)
+CHANNEL_ASSETS = {
+    Channel.LINKEDIN: {AssetKind.POST, AssetKind.ARTICLE},
+    Channel.INSTAGRAM: {AssetKind.CAPTION, AssetKind.HASHTAGS},
+    Channel.TIKTOK: {AssetKind.VIDEO_SCRIPT, AssetKind.CAPTION},
+    Channel.WEB: {AssetKind.BLOG_ARTICLE, AssetKind.META_DESCRIPTION},
+}
+
+
+class FormatSpec(BaseModel):
+    """Measurable limits of one asset, readable by a machine. A missing limit means "no limit"."""
+
+    model_config = ConfigDict(extra="forbid")  # an unknown limit name is an error, not ignored
+
+    maxChars: int | None = Field(default=None, ge=1)
+    minWords: int | None = Field(default=None, ge=1)
+    maxWords: int | None = Field(default=None, ge=1)
+    minHashtags: int | None = Field(default=None, ge=0)
+    maxHashtags: int | None = Field(default=None, ge=0)
+
+
 class GuidelineResponse(BaseModel):
     """One version of the guidelines of a channel, as the API returns it."""
 
     channel: Channel
     version: str
-    rules: dict[str, Any]
-    formatSpecifications: dict[str, Any]
+    rules: list[str]  # free-text rules, given to the LLM as data
+    formatSpecifications: dict[AssetKind, FormatSpec]
     changeNote: str
     publishedAt: str
     active: bool
+
+
+class ActiveVersion(BaseModel):
+    """The active guideline version of one channel (the campaign-manager pins it when a job starts)."""
+
+    channel: Channel
+    version: str
