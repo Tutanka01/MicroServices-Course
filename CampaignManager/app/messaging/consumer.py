@@ -8,6 +8,8 @@ Ack rules (manual ack):
 - not a valid 1.x result, or a taskType with no handler: reject without requeue, so the
   broker moves it to campaign.dead-letter where it can be inspected.
 - anything else (database locked, a bug): wait a moment and requeue, so no result is lost.
+
+Work a handler returns (file compensation) runs after the commit and the ack.
 """
 
 import asyncio
@@ -22,7 +24,10 @@ from app.core.metrics import RESULTS_CONSUMED
 from app.db.models import ProcessedMessage
 from app.messaging.messages import InvalidMessageError, ResultEvent, parse_result
 
-Handler = Callable[[AsyncSession, ResultEvent], Awaitable[None]]
+AfterCommit = Callable[[], Awaitable[None]]
+# A handler changes the session (never commits) and may return work to run after the commit,
+# such as an HTTP call that must not run while the write lock is held.
+Handler = Callable[[AsyncSession, ResultEvent], Awaitable[AfterCommit | None]]
 
 REQUEUE_DELAY_S = 1.0
 
@@ -55,7 +60,7 @@ class ResultConsumer:
                 await message.reject(requeue=False)
                 return
             try:
-                outcome = await self._apply(handler, event)
+                outcome, after_commit = await self._apply(handler, event)
             except Exception:
                 log.exception("result_failed", **fields)
                 RESULTS_CONSUMED.labels("requeued").inc()
@@ -65,15 +70,20 @@ class ResultConsumer:
             log.info("result_consumed", outcome=outcome, **fields)
             RESULTS_CONSUMED.labels(outcome).inc()
             await message.ack()
+            if after_commit is not None:
+                try:
+                    await after_commit()
+                except Exception:  # the state is committed: log, never requeue
+                    log.exception("result_after_commit_failed", **fields)
 
-    async def _apply(self, handler: Handler, event: ResultEvent) -> str:
+    async def _apply(self, handler: Handler, event: ResultEvent) -> tuple[str, AfterCommit | None]:
         async with self._sessionmaker() as session:
             session.add(ProcessedMessage(message_id=event.message_id))
             try:
                 await session.flush()  # a duplicate fails here, before the handler runs
             except IntegrityError:
                 await session.rollback()
-                return "duplicate"
-            await handler(session, event)
+                return "duplicate", None
+            after_commit = await handler(session, event)
             await session.commit()
-            return "applied"
+            return "applied", after_commit

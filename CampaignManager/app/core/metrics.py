@@ -32,6 +32,11 @@ RESULTS_CONSUMED = Counter(
     "(applied, duplicate, invalid, unhandled, requeued).",
     ["outcome"],
 )
+FILES_COMPENSATED = Counter(
+    "files_compensated_total",
+    "Deletes of unused task files in the File Service, by outcome (done, failed).",
+    ["outcome"],
+)
 JOBS_BY_STATUS = Gauge("jobs", "Jobs per status, all companies, read at scrape time.", ["status"])
 
 UNMATCHED_ROUTE = "unmatched"

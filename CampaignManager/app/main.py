@@ -28,6 +28,7 @@ from app.db.database import create_engine, db_ready_check, init_db
 from app.messaging.broker import RESULTS_QUEUE, Broker
 from app.messaging.consumer import ResultConsumer
 from app.services import analysis_service
+from app.services.task_service import TASK_TYPES, TaskResults
 
 API_PREFIX = "/api/v1"
 
@@ -94,9 +95,10 @@ def _start_broker(app: FastAPI, settings: Settings, stop: asyncio.Event) -> Brok
         settings.rabbitmq_connect_timeout_s,
         settings.rabbitmq_reconnect_interval_s,
     )
-    consumer = ResultConsumer(
-        app.state.sessionmaker, {analysis_service.TASK_TYPE: analysis_service.apply_result}
-    )
+    task_results = TaskResults(app.state.files_client)
+    handlers = {analysis_service.TASK_TYPE: analysis_service.apply_result}
+    handlers |= {task_type: task_results.apply for task_type in TASK_TYPES}
+    consumer = ResultConsumer(app.state.sessionmaker, handlers)
     broker.set_consumer(RESULTS_QUEUE, consumer.on_message, settings.rabbitmq_prefetch_count)
     health.add_readiness_check(app, "rabbitmq", broker.ready_check)
     app.state.broker_task = asyncio.create_task(broker.connect_until_ready(stop))
