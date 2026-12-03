@@ -88,8 +88,12 @@ func runWorker(stdout, stderr io.Writer) int {
 	slog.SetDefault(logger)
 	logger.Info("worker starting", slog.String("commit", info.Commit), slog.Any("config", cfg))
 
+	// The first signal starts the graceful stop (bounded by GW_SHUTDOWN_GRACE);
+	// once it is caught, the default behaviour comes back, so a second signal
+	// ends the process at once.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop)
 	if err := app.Run(ctx, cfg, logger, app.Options{Replica: replica}); err != nil {
 		logger.Error("worker failed", logging.Err(err))
 		return exitError

@@ -68,7 +68,7 @@ services:
       devstubs:
         condition: service_started
     restart: unless-stopped
-    stop_grace_period: 35s # tasks still running after it are killed and redelivered (bounded grace: step 3.5)
+    stop_grace_period: 35s # > GW_SHUTDOWN_GRACE (30 s) + 3 s to requeue the abandoned tasks
 
 volumes:
   worker-data:

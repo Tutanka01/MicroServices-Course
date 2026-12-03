@@ -37,6 +37,10 @@ const (
 	retryMinDelay = time.Second
 	retryMaxDelay = 30 * time.Second
 	pruneInterval = time.Hour
+	// abandonTimeout is how long abandoned tasks get to requeue their delivery
+	// once the shutdown grace is over. GW_SHUTDOWN_GRACE + abandonTimeout must
+	// stay below the stop_grace_period of the container (30 s + 3 s < 35 s).
+	abandonTimeout = 3 * time.Second
 	// taskLogRetention keeps task log entries 30 days (BR8).
 	taskLogRetention = 30 * 24 * time.Hour
 )
@@ -125,10 +129,26 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, opts Optio
 	return nil
 }
 
-// consume processes the task queues until ctx is done, then waits for every
-// task in progress, those of lost connections included: the task log must
-// stay open for them.
+// consume processes the task queues until ctx is done, then stops (step 3.5):
+//
+//  1. the consumers are cancelled: no new delivery is taken, the prefetched
+//     ones go back to the queue when their channel closes;
+//  2. the tasks in progress, those of lost connections included, get
+//     GW_SHUTDOWN_GRACE to finish normally;
+//  3. after it, they are abandoned: their context is cancelled, so they nack
+//     their delivery with requeue (never a task.failed) and RabbitMQ
+//     redelivers it, to this worker or another replica;
+//  4. a task still running abandonTimeout later is left behind: the
+//     connection is closed (the broker requeues its delivery) and consume
+//     returns.
 func (w *worker) consume(ctx context.Context) {
+	taskCtx, abandon := context.WithCancel(context.WithoutCancel(ctx))
+	defer abandon()
+	done := make(chan struct{})
+	defer close(done)
+	giveUp := make(chan struct{})
+	go w.enforceGrace(ctx, done, abandon, giveUp)
+
 	proc := task.NewProcessor(task.Config{
 		Log:       w.taskLog,
 		Publisher: &w.pub,
@@ -143,9 +163,50 @@ func (w *worker) consume(ctx context.Context) {
 
 	var pruner sync.WaitGroup
 	pruner.Go(func() { w.taskLog.RunPruner(ctx, pruneInterval, taskLogRetention, w.logger) })
-	w.supervise(ctx, proc)
-	w.tasks.Wait()
+	w.supervise(ctx, taskCtx, proc)
+	select {
+	case <-w.tasks.Idle():
+	case <-giveUp:
+	}
 	pruner.Wait()
+}
+
+// enforceGrace bounds the stop of consume (see consume): once ctx is done, it
+// waits GW_SHUTDOWN_GRACE, then abandons the tasks still running, then, after
+// abandonTimeout, closes the connection and closes giveUp. It returns as soon
+// as done is closed.
+func (w *worker) enforceGrace(ctx context.Context, done <-chan struct{}, abandon context.CancelFunc, giveUp chan<- struct{}) {
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	w.consuming.Store(false) // stopping: not ready any more
+	w.logger.Info("stopping: waiting for the tasks in progress",
+		slog.Int("tasks", w.tasks.Running()), slog.Duration("grace", w.cfg.ShutdownGrace))
+
+	grace := time.NewTimer(w.cfg.ShutdownGrace)
+	defer grace.Stop()
+	select {
+	case <-done:
+		return
+	case <-grace.C:
+	}
+	w.logger.Warn("shutdown grace over: tasks in progress abandoned and requeued",
+		logging.Event("tasks_abandoned"), slog.Int("tasks", w.tasks.Running()))
+	abandon()
+
+	last := time.NewTimer(abandonTimeout)
+	defer last.Stop()
+	select {
+	case <-done:
+		return
+	case <-last.C:
+	}
+	w.logger.Error("tasks did not stop after being abandoned: connection closed, RabbitMQ requeues their deliveries",
+		slog.Int("tasks", w.tasks.Running()))
+	w.conn.close()
+	close(giveUp)
 }
 
 // supervise keeps a RabbitMQ session running until ctx is done: it connects
@@ -153,7 +214,7 @@ func (w *worker) consume(ctx context.Context) {
 // connection, a channel or a consumer was lost, it connects again, with a
 // backoff from retryMinDelay to retryMaxDelay between sessions (reset after a
 // session that lasted longer than retryMaxDelay).
-func (w *worker) supervise(ctx context.Context, proc *task.Processor) {
+func (w *worker) supervise(ctx, taskCtx context.Context, proc *task.Processor) {
 	delay := retryMinDelay
 	for reconnect := false; ; reconnect = true {
 		conn, err := w.dial(ctx)
@@ -168,7 +229,7 @@ func (w *worker) supervise(ctx context.Context, proc *task.Processor) {
 		}
 
 		start := time.Now()
-		err = w.session(ctx, conn, proc)
+		err = w.session(ctx, taskCtx, conn, proc)
 		if ctx.Err() != nil {
 			return
 		}
@@ -191,7 +252,9 @@ func (w *worker) supervise(ctx context.Context, proc *task.Processor) {
 // it waits for the topology, opens the publisher, then consumes both task
 // queues. The first consumer to fail stops the other one. On return the
 // connection is closed and the worker reports itself not ready.
-func (w *worker) session(ctx context.Context, conn *amqp.Connection, proc *task.Processor) error {
+//
+// taskCtx is the parent of the task contexts (see consume).
+func (w *worker) session(ctx, taskCtx context.Context, conn *amqp.Connection, proc *task.Processor) error {
 	w.conn.set(conn)
 	defer func() {
 		w.consuming.Store(false)
@@ -219,12 +282,13 @@ func (w *worker) session(ctx context.Context, conn *amqp.Connection, proc *task.
 		g.Go(func() error {
 			w.logger.Info("consuming", slog.String("queue", queue), slog.Int("prefetch", w.cfg.Concurrency))
 			err := messaging.Consume(gctx, conn, messaging.ConsumerConfig{
-				Queue:    queue,
-				Prefetch: w.cfg.Concurrency,
-				Tag:      fmt.Sprintf("%s@%s/%s", appID, w.opts.Replica, queue),
-				Tasks:    &w.tasks,
-			}, func(taskCtx context.Context, d amqp.Delivery) {
-				handleDelivery(taskCtx, proc, d, w.logger)
+				Queue:       queue,
+				Prefetch:    w.cfg.Concurrency,
+				Tag:         fmt.Sprintf("%s@%s/%s", appID, w.opts.Replica, queue),
+				Tasks:       &w.tasks,
+				TaskContext: taskCtx,
+			}, func(ctx context.Context, d amqp.Delivery) {
+				handleDelivery(ctx, proc, d, w.logger)
 			})
 			if err != nil {
 				w.consuming.Store(false) // not ready while the other consumer stops

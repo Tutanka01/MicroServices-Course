@@ -25,6 +25,10 @@ type ConsumerConfig struct {
 	// consumers of successive connections, may share it, so that their owner can
 	// wait for every task before it stops. Nil means a tracker of this call only.
 	Tasks *Tasks
+	// TaskContext is the parent of the context given to handle. Its owner
+	// cancels it to abandon the tasks (shutdown grace over). Nil means a
+	// context that is never cancelled.
+	TaskContext context.Context
 }
 
 // Tasks counts tasks running in their own goroutines. Unlike sync.WaitGroup,
@@ -90,8 +94,8 @@ func (t *Tasks) Wait() { <-t.Idle() }
 
 // Consume consumes cfg.Queue on its own channel and calls handle for each
 // delivery, each in its own goroutine counted in cfg.Tasks. handle must settle
-// the delivery (ack or nack); it gets a context that is NOT cancelled when ctx
-// is, so that a shutdown never cuts a task in the middle.
+// the delivery (ack or nack); it gets cfg.TaskContext, NOT ctx, so that
+// stopping the consumer never cuts a task in the middle.
 //
 // When ctx is done, Consume cancels the consumer, waits for every task of
 // cfg.Tasks (or until the broker closes the channel), closes the channel (the
@@ -124,7 +128,10 @@ func Consume(ctx context.Context, conn *amqp.Connection, cfg ConsumerConfig,
 	if tasks == nil {
 		tasks = &Tasks{}
 	}
-	taskCtx := context.WithoutCancel(ctx)
+	taskCtx := cfg.TaskContext
+	if taskCtx == nil {
+		taskCtx = context.WithoutCancel(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():

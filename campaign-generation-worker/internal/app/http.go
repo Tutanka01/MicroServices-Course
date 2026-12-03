@@ -40,6 +40,13 @@ type amqpConn struct {
 
 func (c *amqpConn) set(conn *amqp.Connection) { c.p.Store(conn) }
 
+// close closes the current connection, if any.
+func (c *amqpConn) close() {
+	if conn := c.p.Load(); conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // connected reports whether a connection exists and is open.
 func (c *amqpConn) connected() bool {
 	conn := c.p.Load()

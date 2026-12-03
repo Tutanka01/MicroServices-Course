@@ -197,7 +197,9 @@ func NewProcessor(cfg Config) *Processor {
 }
 
 // Process handles one delivery and settles it. ctx is the task context: it is
-// cancelled only to abandon the task (shutdown), which requeues it.
+// cancelled only to abandon the task (shutdown grace over). The delivery is
+// then requeued: a failure seen after the cancellation is never published,
+// and a publish cut short by it is not acked (the task log replays it).
 func (p *Processor) Process(ctx context.Context, d Delivery) Outcome {
 	var rep report
 	out := OutcomeRequeued // if process panics, the caller requeues the delivery
@@ -270,7 +272,10 @@ func (p *Processor) process(ctx context.Context, d Delivery, rep *report) Outcom
 	log = log.With(slog.Int64(logging.KeyDurationMs, p.cfg.Now().Sub(start).Milliseconds()))
 	ctx = logging.WithLogger(ctx, log)
 
-	if err != nil && errors.Is(err, context.Canceled) && ctx.Err() != nil {
+	// The task was abandoned (shutdown grace over): whatever the handler
+	// returned, its error may come from the cancellation (a call cut short),
+	// so it is never reported. The delivery goes back to the queue (step 3.5).
+	if err != nil && ctx.Err() != nil {
 		log.Warn("task abandoned, requeued", logging.Err(err))
 		p.settle(d, false, true)
 		return OutcomeRequeued

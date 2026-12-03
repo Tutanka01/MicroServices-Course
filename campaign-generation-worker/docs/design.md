@@ -210,7 +210,7 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 | Success | publish `task.succeeded`, ack |
 | Temporary error, attempt < 4 | republish a copy with `attempt + 1` to the retry exchange, ack |
 | Permanent error, or attempt 4 | publish `task.failed`, reject → dead-letter queue |
-| Worker stopping | do not ack: the task is redelivered to another replica |
+| Worker stopping | the task gets a grace period (30 s) to finish; after it, nack with requeue: the task is redelivered to another replica, never reported as failed |
 
 If the broker does not confirm a publish (nack, timeout, unroutable message, full retry queue), the worker tries
 again with backoff for up to 30 s. If it still fails, the task goes back to its queue (`nack` with requeue) and is

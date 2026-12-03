@@ -419,6 +419,55 @@ func TestHandlerPanicIsRetried(t *testing.T) {
 	assert.Equal(t, 1, ack.acks)
 }
 
+// An abandoned task (shutdown grace over) is never reported as failed, even
+// when its handler turns the cancellation into a task error: requeued.
+func TestAbandonedTaskIsRequeuedNotFailed(t *testing.T) {
+	for _, code := range []domain.Code{domain.CodeAIProviderTimeout, domain.CodeDependencyUnavailable, domain.CodeInvalidMessage} {
+		t.Run(string(code), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			e := newEnv(t, "", func(context.Context) ([]domain.ResultAsset, error) {
+				cancel()
+				return nil, domain.NewError(code, errors.New("call cut short"))
+			})
+			out, ack := e.deliver(ctx, taskBody(t, 1, 1))
+			assert.Equal(t, task.OutcomeRequeued, out)
+			assert.Equal(t, 1, ack.requeues)
+			assert.Zero(t, ack.acks+ack.nacks)
+			assert.Equal(t, []string{domain.MessageTypeStarted}, e.pub.messageTypes(t), "no task.failed")
+			assert.Empty(t, e.pub.retries)
+
+			// The redelivery runs the task again.
+			e.h.fn = succeed
+			out, _ = e.deliver(context.Background(), taskBody(t, 1, 1))
+			assert.Equal(t, task.OutcomeSucceeded, out)
+		})
+	}
+}
+
+// A task that succeeds just as it is abandoned: the publish is cut short, the
+// delivery requeued, and the redelivery replays the recorded result once.
+func TestAbandonedAfterSuccessReplaysOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	e := newEnv(t, "", func(context.Context) ([]domain.ResultAsset, error) {
+		cancel()
+		return []domain.ResultAsset{asset}, nil
+	})
+	out, ack := e.deliver(ctx, taskBody(t, 1, 1))
+	assert.Equal(t, task.OutcomeRequeued, out)
+	assert.Equal(t, 1, ack.requeues)
+
+	e.h.fn = succeed
+	out, _ = e.deliver(context.Background(), taskBody(t, 1, 1))
+	assert.Contains(t, []task.Outcome{task.OutcomeReplayed, task.OutcomeSucceeded}, out)
+	succeeded := 0
+	for _, mt := range e.pub.messageTypes(t) {
+		if mt == domain.MessageTypeSucceeded {
+			succeeded++
+		}
+	}
+	assert.Equal(t, 1, succeeded, "one final result")
+}
+
 func TestDeadlineIsApplied(t *testing.T) {
 	e := newEnv(t, "", func(ctx context.Context) ([]domain.ResultAsset, error) {
 		_, ok := ctx.Deadline()

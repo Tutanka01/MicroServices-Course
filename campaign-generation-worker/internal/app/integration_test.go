@@ -93,25 +93,40 @@ func queueStats(t *testing.T, conn *amqp.Connection, queue string) (messages, co
 // until it consumes campaign.generation.
 func startWorker(t *testing.T, cfg config.Config, conn *amqp.Connection, handlers map[domain.TaskType]task.Handler) {
 	t.Helper()
+	stop := launchWorker(t, cfg, conn, handlers)
+	t.Cleanup(func() { require.NoError(t, stop(45*time.Second), "clean stop") })
+}
+
+// launchWorker runs the worker with handlers, waits until it consumes
+// campaign.generation, and returns the function that stops it (SIGTERM) and
+// waits at most limit for Run to return.
+func launchWorker(t *testing.T, cfg config.Config, conn *amqp.Connection, handlers map[domain.TaskType]task.Handler) func(limit time.Duration) error {
+	t.Helper()
 	_, before := queueStats(t, conn, messaging.QueueGeneration)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, cfg, slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{Replica: "it", Handlers: handlers})
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			require.NoError(t, err, "clean stop")
-		case <-time.After(45 * time.Second):
-			t.Error("worker did not stop")
-		}
-	})
+	var once sync.Once
+	var stopErr error
+	stop := func(limit time.Duration) error {
+		once.Do(func() {
+			cancel()
+			select {
+			case stopErr = <-done:
+			case <-time.After(limit):
+				stopErr = fmt.Errorf("worker did not stop within %s", limit)
+			}
+		})
+		return stopErr
+	}
+	t.Cleanup(func() { _ = stop(45 * time.Second) })
 	require.Eventually(t, func() bool {
 		_, n := queueStats(t, conn, messaging.QueueGeneration)
 		return n > before
 	}, 10*time.Second, 50*time.Millisecond, "worker consumes campaign.generation")
+	return stop
 }
 
 // inject puts body in campaign.generation through the retry exchange.
@@ -435,4 +450,177 @@ func TestIntegrationOpenBreakerDefersTasks(t *testing.T) {
 	errObj := failed["error"].(map[string]any)
 	assert.Equal(t, string(domain.CodeCircuitOpen), errObj["code"])
 	assert.Equal(t, true, errObj["retriesExhausted"])
+}
+
+// blockingHandler signals each call on started, then runs fn.
+func blockingHandler(started chan<- struct{}, fn func(ctx context.Context) ([]domain.ResultAsset, error)) task.Handler {
+	return task.HandlerFunc(func(ctx context.Context, _ []byte) ([]domain.ResultAsset, error) {
+		started <- struct{}{}
+		return fn(ctx)
+	})
+}
+
+func succeedingHandler() task.Handler {
+	return task.HandlerFunc(func(context.Context, []byte) ([]domain.ResultAsset, error) {
+		return []domain.ResultAsset{{FileID: "file_it", Kind: domain.KindPost, ContentType: "text/markdown", SizeBytes: 1}}, nil
+	})
+}
+
+// countTypes counts the messageType of msgs.
+func countTypes(msgs []map[string]any) map[string]int {
+	n := map[string]int{}
+	for _, m := range msgs {
+		n[m["messageType"].(string)]++
+	}
+	return n
+}
+
+// Step 3.5: SIGTERM while a task runs past the grace → the task is abandoned
+// and requeued (no task.failed), the worker stops within grace + 3 s, and the
+// next worker processes the redelivery: one task.succeeded in total.
+func TestIntegrationShutdownRequeuesAbandonedTask(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.ShutdownGrace = time.Second
+	conn := dialTest(t, cfg)
+	observer := observerConn(t)
+
+	started := make(chan struct{}, 1)
+	stop := launchWorker(t, cfg, conn, map[domain.TaskType]task.Handler{
+		domain.TaskTypeText: blockingHandler(started, func(ctx context.Context) ([]domain.ResultAsset, error) {
+			<-ctx.Done() // runs until abandoned, then reports the cut call as a task error
+			return nil, domain.NewError(domain.CodeAIProviderTimeout, ctx.Err())
+		}),
+	})
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	results, _ := queueStats(t, conn, messaging.QueueResults)
+	dead, _ := queueStats(t, conn, deadLetterQueue)
+	queued, _ := queueStats(t, conn, messaging.QueueGeneration)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+	select {
+	case <-started:
+	case <-time.After(15 * time.Second):
+		t.Fatal("task not started")
+	}
+
+	begin := time.Now()
+	require.NoError(t, stop(15*time.Second), "clean stop")
+	assert.Less(t, time.Since(begin), cfg.ShutdownGrace+abandonTimeout+2*time.Second, "bounded stop")
+	assert.GreaterOrEqual(t, time.Since(begin), cfg.ShutdownGrace, "the task had its grace")
+
+	require.Eventually(t, func() bool {
+		q, _ := queueStats(t, conn, messaging.QueueGeneration)
+		return q == queued+1
+	}, 5*time.Second, 50*time.Millisecond, "the abandoned task is back in campaign.generation")
+	r, _ := queueStats(t, conn, messaging.QueueResults)
+	assert.Equal(t, results+1, r, "only task.started, no task.failed")
+	d, _ := queueStats(t, conn, deadLetterQueue)
+	assert.Equal(t, dead, d, "not dead-lettered")
+
+	// The next worker processes the redelivery.
+	startWorker(t, cfg, conn, map[domain.TaskType]task.Handler{domain.TaskTypeText: succeedingHandler()})
+	require.Eventually(t, func() bool {
+		r, _ := queueStats(t, conn, messaging.QueueResults)
+		return r == results+3
+	}, 15*time.Second, 50*time.Millisecond, "task.started + task.succeeded of the redelivery")
+
+	if observer == nil {
+		return
+	}
+	msgs := takeMessages(t, observer, messaging.QueueResults, taskID)
+	assert.Equal(t, map[string]int{domain.MessageTypeStarted: 2, domain.MessageTypeSucceeded: 1}, countTypes(msgs))
+}
+
+// Step 3.5: SIGTERM while a task runs, the task ends within the grace → the
+// worker waits for it, its result is published and its delivery acked.
+func TestIntegrationShutdownWaitsForTaskWithinGrace(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.ShutdownGrace = 10 * time.Second
+	conn := dialTest(t, cfg)
+	observer := observerConn(t)
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	stop := launchWorker(t, cfg, conn, map[domain.TaskType]task.Handler{
+		domain.TaskTypeText: blockingHandler(started, func(ctx context.Context) ([]domain.ResultAsset, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return succeedingHandler().Handle(ctx, nil)
+		}),
+	})
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	results, _ := queueStats(t, conn, messaging.QueueResults)
+	queued, _ := queueStats(t, conn, messaging.QueueGeneration)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+	select {
+	case <-started:
+	case <-time.After(15 * time.Second):
+		t.Fatal("task not started")
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- stop(30 * time.Second) }()
+	select {
+	case err := <-stopped:
+		t.Fatalf("stopped before the task ended: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-stopped, "clean stop")
+
+	r, _ := queueStats(t, conn, messaging.QueueResults)
+	assert.Equal(t, results+2, r, "task.started + task.succeeded")
+	q, _ := queueStats(t, conn, messaging.QueueGeneration)
+	assert.Equal(t, queued, q, "acked, not requeued")
+
+	if observer == nil {
+		return
+	}
+	msgs := takeMessages(t, observer, messaging.QueueResults, taskID)
+	assert.Equal(t, map[string]int{domain.MessageTypeStarted: 1, domain.MessageTypeSucceeded: 1}, countTypes(msgs))
+}
+
+// Step 3.5: a task that ignores its cancellation cannot hold the stop: after
+// the grace and abandonTimeout, the connection is closed, Run returns and
+// RabbitMQ requeues the delivery.
+func TestIntegrationShutdownIsBoundedEvenForAStuckTask(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.ShutdownGrace = time.Second
+	conn := dialTest(t, cfg)
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	stop := launchWorker(t, cfg, conn, map[domain.TaskType]task.Handler{
+		domain.TaskTypeText: blockingHandler(started, func(context.Context) ([]domain.ResultAsset, error) {
+			<-release // ignores its context
+			return nil, nil
+		}),
+	})
+
+	taskID := "task_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	queued, _ := queueStats(t, conn, messaging.QueueGeneration)
+	inject(t, conn, textTask(t, taskID, map[string]any{}))
+	select {
+	case <-started:
+	case <-time.After(15 * time.Second):
+		t.Fatal("task not started")
+	}
+
+	begin := time.Now()
+	require.NoError(t, stop(15*time.Second), "clean stop")
+	elapsed := time.Since(begin)
+	assert.GreaterOrEqual(t, elapsed, cfg.ShutdownGrace+abandonTimeout)
+	assert.Less(t, elapsed, cfg.ShutdownGrace+abandonTimeout+2*time.Second)
+	require.Eventually(t, func() bool {
+		q, _ := queueStats(t, conn, messaging.QueueGeneration)
+		return q == queued+1
+	}, 5*time.Second, 50*time.Millisecond, "the delivery is back in campaign.generation")
+	// Take it out, so that it does not reach the workers of other tests (the
+	// test user may read campaign.generation).
+	assert.Len(t, takeMessages(t, conn, messaging.QueueGeneration, taskID), 1)
 }

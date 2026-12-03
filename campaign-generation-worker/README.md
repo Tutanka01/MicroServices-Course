@@ -14,8 +14,9 @@ The generation worker has two jobs, and no public API:
 > Status: text generation works end to end with the simulated LLM provider (`GW_LLM_PROVIDER=simulated`): profile and
 > guideline from auth-company and best-practices, prompt, generation with one repair, Markdown stored in file-service,
 > `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
-> dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
-> (`GW_LLM_PROVIDER=openai` stops the worker at startup) and the bounded shutdown grace.
+> dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection, bounded graceful shutdown). Not yet: packaging
+> (valid package tasks fail with `INTERNAL_ERROR`, not retried) and the OpenAI provider (`GW_LLM_PROVIDER=openai`
+> stops the worker at startup).
 
 ## Requirements
 
@@ -65,7 +66,7 @@ The worker reads environment variables only. Every variable starts with `GW_`, e
 | `GW_TIME_SCALE` | `1` | Divides the provider-related durations (`60` in the demo) |
 | `GW_CONCURRENCY` | `1` | Prefetch per consumer (1–64) |
 | `GW_HTTP_ADDR` | `:8080` | Health and metrics server (`/health/live`, `/health/ready`, `/metrics`); also read by `healthcheck` |
-| `GW_SHUTDOWN_GRACE` | `30s` | Time allowed for in-flight tasks at shutdown |
+| `GW_SHUTDOWN_GRACE` | `30s` | Time the tasks in progress get to finish after SIGTERM; then they are requeued (keep `stop_grace_period` above it + 3 s) |
 | `GW_DB_PATH` | `/data/generation.db` | SQLite task log, shared by the replicas |
 | `GW_AMQP_HOST` / `GW_AMQP_PORT` | `rabbitmq` / `5672` | RabbitMQ address |
 | `GW_AMQP_USER` / `GW_AMQP_PASSWORD` | required | RabbitMQ credentials |
@@ -137,6 +138,15 @@ published after the restart is processed.
 `task_type` is `TEXT_GENERATION`, `PACKAGING` or `unknown` (an undecodable message). No label ever holds a company or
 task ID. Each metric is added in the step that creates the behaviour it measures.
 
+## Stopping
+
+On SIGTERM (or SIGINT) the worker stops taking deliveries (the prefetched ones go back to the queue) and answers 503
+on `/health/ready`. The tasks in progress get `GW_SHUTDOWN_GRACE` to finish normally: their result is published and
+their delivery acknowledged. A task still running after it is abandoned: its context is cancelled and its delivery is
+nacked with requeue, so another replica runs it again. It is never reported as `task.failed`, and if its outcome was
+already recorded the task log replays it once. A task that ignores the cancellation for 3 s more is left behind: the
+connection is closed (RabbitMQ requeues the delivery) and the process exits. A second signal ends the process at once.
+
 ## Container
 
 ```sh
@@ -156,7 +166,7 @@ has no shell and no curl.
 
 - the environment from `campaign-generation-worker/.env.generation-worker` (git-ignored there; do not put it at the repository root);
 - the `/data` volume, with `read_only`, a `/tmp` tmpfs, `cap_drop: ALL` and `no-new-privileges`;
-- `stop_grace_period: 35s`: a task still running after it is killed with the container and redelivered (the bounded grace of `GW_SHUTDOWN_GRACE` comes with step 3.5);
+- `stop_grace_period: 35s`, above `GW_SHUTDOWN_GRACE` (30 s) + 3 s (see "Stopping" below);
 - `expose: 8080` and no `ports:`;
 - the networks `backend` and `data`.
 
