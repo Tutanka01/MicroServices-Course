@@ -5,7 +5,8 @@
 // metric is added in the step that creates the behaviour it measures
 // (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
 // calls (step 2.2), attempts and publish failures (step 3.2), circuit breaker
-// (step 3.3), RabbitMQ reconnections (step 3.4), package sizes (step 4.3).
+// (step 3.3), RabbitMQ reconnections (step 3.4), package sizes (step 4.3),
+// queue wait (step 5.1).
 package metrics
 
 import (
@@ -29,6 +30,10 @@ var HTTPDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1,
 // DurationBuckets are the buckets of task durations, in seconds (plan §8.2).
 // They cover the demo (TIME_SCALE=60) and real-world durations.
 var DurationBuckets = []float64{0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 180, 300}
+
+// QueueWaitBuckets are the buckets of gw_task_queue_wait_seconds (plan §8.2):
+// from the demo (TIME_SCALE=60) to real-world waits.
+var QueueWaitBuckets = []float64{0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600, 1800}
 
 // PackageSizeBuckets are the buckets of gw_package_size_bytes: 4 KiB (a
 // manifest-only ZIP) to 256 MiB (above the 200 MiB limit), ×4 each.
@@ -63,6 +68,7 @@ type Metrics struct {
 
 	tasks           *prometheus.CounterVec
 	duration        *prometheus.HistogramVec
+	queueWait       *prometheus.HistogramVec
 	inFlight        *prometheus.GaugeVec
 	attempts        *prometheus.HistogramVec
 	publishFailures *prometheus.CounterVec
@@ -93,6 +99,11 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Name:    "gw_task_duration_seconds",
 			Help:    "Duration of the task handler (one attempt), in seconds.",
 			Buckets: DurationBuckets,
+		}, []string{"task_type"}),
+		queueWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "gw_task_queue_wait_seconds",
+			Help:    "Time a task waited in its queue before its first attempt (AMQP timestamp to delivery), in seconds.",
+			Buckets: QueueWaitBuckets,
 		}, []string{"task_type"}),
 		inFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "gw_tasks_in_flight",
@@ -157,7 +168,7 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 		return 0
 	})
 
-	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.attempts, m.publishFailures,
+	reg.MustRegister(m.tasks, m.duration, m.queueWait, m.inFlight, m.attempts, m.publishFailures,
 		m.httpRequests, m.httpDuration, m.breakerTransitions, m.amqpReconnects, m.packageSize,
 		buildInfo, connected, breakerState)
 
@@ -165,6 +176,7 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	// dashboards and rate() see them before the first task.
 	for _, t := range knownTaskTypes {
 		m.duration.WithLabelValues(string(t))
+		m.queueWait.WithLabelValues(string(t))
 		m.inFlight.WithLabelValues(string(t))
 		m.attempts.WithLabelValues(string(t))
 	}
@@ -175,6 +187,11 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 		m.breakerTransitions.WithLabelValues(st)
 	}
 	return m
+}
+
+// TaskWaited records the queue wait of a first attempt (task.Observer).
+func (m *Metrics) TaskWaited(taskType domain.TaskType, d time.Duration) {
+	m.queueWait.WithLabelValues(label(taskType)).Observe(d.Seconds())
 }
 
 // PackageStored records the size of a package stored (task.PackageObserver).

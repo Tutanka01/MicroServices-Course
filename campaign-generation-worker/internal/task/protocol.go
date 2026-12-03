@@ -85,6 +85,10 @@ type Delivery struct {
 	// Deferrals is the value of the HeaderDeferrals header (ParseDeferrals);
 	// 0 when the header is absent.
 	Deferrals int
+	// PublishedAt is the AMQP timestamp of a first delivery; zero when the
+	// publisher did not set it or when the broker redelivers the message (the
+	// wait would then include an earlier processing).
+	PublishedAt time.Time
 }
 
 // ParseDeferrals reads the value of the HeaderDeferrals header. The worker
@@ -237,6 +241,11 @@ func (p *Processor) process(ctx context.Context, d Delivery, rep *report) Outcom
 		rep.taskType = e.TaskType
 	}
 	deferrals := min(max(d.Deferrals, 0), MaxDeferrals)
+	if rep.taskType != "" && e.Attempt == 1 && deferrals == 0 && !d.PublishedAt.IsZero() {
+		// A retry or a deferral copy waited in a retry queue on purpose: only
+		// the first attempt measures the queue (alert "task waits > 5 min").
+		p.cfg.Observer.TaskWaited(e.TaskType, max(p.cfg.Now().Sub(d.PublishedAt), 0))
+	}
 
 	entry, err := p.cfg.Log.BeginDelivery(ctx, e)
 	if err != nil {

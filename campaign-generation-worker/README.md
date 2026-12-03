@@ -129,6 +129,7 @@ published after the restart is processed.
 | `gw_amqp_reconnects_total` | counter: successful connections after a lost one | none |
 | `gw_tasks_total` | counter: settled deliveries | `task_type`, `status` (protocol outcome: `succeeded`, `failed`, `retried`, `deferred`, `replayed`, `stale`, `requeued`, `dead_lettered`), `error_code` (empty when there is no error) |
 | `gw_task_duration_seconds` | histogram: handler duration of one attempt (buckets 0.25 s to 300 s) | `task_type` |
+| `gw_task_queue_wait_seconds` | histogram: time in the queue before the first attempt, from the AMQP `timestamp` (buckets 0.1 s to 1800 s); retries, deferrals and redeliveries are left out | `task_type` |
 | `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |
 | `gw_task_attempts` | histogram: attempt that ended each run, success or final failure (buckets 1 to 5) | `task_type` |
 | `gw_publish_failures_total` | counter: publishes not confirmed by the broker, each try counted | `kind` (`started`, `result`, `retry`) |
@@ -182,6 +183,21 @@ or is served with another content type than declared is left out and listed in `
 succeeds. Any other failure (file-service down, bytes not matching `X-Content-SHA256`) fails the attempt, which is
 retried with a new ZIP. The ZIP is written to a temporary file in `/tmp` (the container's tmpfs, 256 MiB; package
 limit 200 MiB), deleted when the attempt ends; files older than one hour left by a crash are removed at startup.
+
+## Experiments
+
+`scripts/` drives the dev stack of this folder (`make dev-workers`, demo timings) for the experiments of the SAD.
+They need `docker`, `jq`, `curl`, `go`, and `GW_PUBLISH_AMQP_URL` (a RabbitMQ user allowed to publish to
+`campaign.retry`, e.g. the worker's own); they print a `PASS`/`FAIL` line per criterion and exit 1 on a failure.
+
+| Script | What it does | Checks |
+|---|---|---|
+| `scripts/e3_kill.sh` | Slow simulator, publishes `E3_TASKS` (6) tasks, `SIGKILL`s the replica that starts the first one, starts it again (Docker does not restart a container killed through its API) | killed replica consuming again < 30 s after the kill; its task redelivered and final; every task final at attempt ≤ 4; no task with two files in the stub file-service |
+| `scripts/e4_outage.sh` | Simulator answers 5xx, publishes `E4_TASKS` (10) tasks, then puts the provider back and publishes `E4_AFTER_TASKS` (5) more | breaker opens; every outage task final within 30 s (R4 / 60); dead-letter queue grows by the number of failed tasks; tasks after the recovery succeed |
+
+The simulator is driven by the control files of `scripts/sim-control/` (copied into the shared `/data` volume with
+`docker cp`); `normal.json` (the defaults) is put back at the end. `GW_CONCURRENCY` sets the prefetch of each
+consumer, and the dashboards read `gw_tasks_total` per replica (Prometheus scrapes each one).
 
 ## Stopping
 

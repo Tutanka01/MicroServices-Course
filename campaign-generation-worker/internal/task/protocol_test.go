@@ -731,6 +731,13 @@ type recordingObserver struct {
 	// PublishFailed by kind. They are kept out of calls.
 	ended           []int
 	publishFailures map[string]int
+	waits           []time.Duration
+}
+
+func (o *recordingObserver) TaskWaited(_ domain.TaskType, d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.waits = append(o.waits, d)
 }
 
 func (o *recordingObserver) TaskEnded(_ domain.TaskType, attempt int) {
@@ -884,4 +891,37 @@ func TestObserverOnProtocolPanic(t *testing.T) {
 		e.proc.Process(context.Background(), task.Delivery{Body: []byte("not json")})
 	})
 	assert.Equal(t, []observed{{call: "done", outcome: string(task.OutcomeRequeued)}}, e.obs.take())
+}
+
+// gw_task_queue_wait_seconds: only the first attempt of a task taken from its
+// queue for the first time counts; a retry or a deferral copy waited on purpose.
+func TestQueueWait(t *testing.T) {
+	published := fixedNow.Add(-1500 * time.Millisecond)
+	tests := []struct {
+		name      string
+		attempt   int
+		deferrals int
+		at        time.Time
+		want      []time.Duration
+	}{
+		{"first attempt", 1, 0, published, []time.Duration{1500 * time.Millisecond}},
+		{"publisher clock ahead", 1, 0, fixedNow.Add(time.Second), []time.Duration{0}},
+		{"no timestamp or redelivered", 1, 0, time.Time{}, nil},
+		{"retry copy", 2, 0, published, nil},
+		{"deferred copy", 1, 1, published, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, "", succeed)
+			e.proc.Process(context.Background(), task.Delivery{
+				Body: taskBody(t, 1, tt.attempt), Ack: &fakeAck{}, Deferrals: tt.deferrals, PublishedAt: tt.at,
+			})
+			assert.Equal(t, tt.want, e.obs.waits)
+		})
+	}
+	t.Run("malformed message", func(t *testing.T) {
+		e := newEnv(t, "", succeed)
+		e.proc.Process(context.Background(), task.Delivery{Body: []byte("not json"), Ack: &fakeAck{}, PublishedAt: published})
+		assert.Empty(t, e.obs.waits)
+	})
 }

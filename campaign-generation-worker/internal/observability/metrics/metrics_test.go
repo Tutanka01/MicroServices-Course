@@ -214,3 +214,15 @@ func TestPackageSize(t *testing.T) {
 	assert.Contains(t, body, `gw_package_size_bytes_bucket{le="16384"} 1`)
 	assert.InDelta(t, 256<<20, metrics.PackageSizeBuckets[len(metrics.PackageSizeBuckets)-1], 0, "above the 200 MiB limit")
 }
+
+func TestQueueWait(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), `gw_task_queue_wait_seconds_count{task_type="PACKAGING"} 0`, "exported from the start")
+	m.TaskWaited(domain.TaskTypeText, 2*time.Second)
+	m.TaskWaited("BOGUS", time.Second)
+	body := scrape(t, m)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_bucket{task_type="TEXT_GENERATION",le="1"} 0`)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_bucket{task_type="TEXT_GENERATION",le="5"} 1`)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_count{task_type="unknown"} 1`)
+	assert.Equal(t, []float64{0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600, 1800}, metrics.QueueWaitBuckets)
+}

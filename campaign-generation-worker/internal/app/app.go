@@ -342,10 +342,15 @@ func handleDelivery(ctx context.Context, proc *task.Processor, d amqp.Delivery, 
 			_ = d.Nack(false, true)
 		}
 	}()
+	var publishedAt time.Time
+	if !d.Redelivered {
+		publishedAt = d.Timestamp // zero when the publisher did not set it
+	}
 	proc.Process(ctx, task.Delivery{
-		Body:      d.Body,
-		Ack:       deliveryAck{d},
-		Deferrals: task.ParseDeferrals(d.Headers[task.HeaderDeferrals]),
+		Body:        d.Body,
+		Ack:         deliveryAck{d},
+		Deferrals:   task.ParseDeferrals(d.Headers[task.HeaderDeferrals]),
+		PublishedAt: publishedAt,
 	})
 }
 

@@ -24,6 +24,10 @@ type Observer interface {
 	// PublishFailed is called for each publish the broker did not confirm.
 	// kind is PublishStarted, PublishResult or PublishRetry.
 	PublishFailed(kind string)
+	// TaskWaited is called with the time a task spent in its queue before
+	// this worker took it: first attempt, first delivery, not deferred, and
+	// only when the publisher set the AMQP timestamp (Delivery.PublishedAt).
+	TaskWaited(taskType domain.TaskType, d time.Duration)
 }
 
 // Kinds of publish, for Observer.PublishFailed and the logs.
@@ -41,3 +45,4 @@ func (nopObserver) HandlerFinished(domain.TaskType, time.Duration)    {}
 func (nopObserver) DeliveryDone(domain.TaskType, string, domain.Code) {}
 func (nopObserver) TaskEnded(domain.TaskType, int)                    {}
 func (nopObserver) PublishFailed(string)                              {}
+func (nopObserver) TaskWaited(domain.TaskType, time.Duration)         {}
