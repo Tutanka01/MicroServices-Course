@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     max_running_jobs_per_company: int = 5
     max_queued_jobs_per_company: int = 100
     idempotency_key_ttl_hours: int = 24
+
+    # Periodic cleanup of campaign_db (idempotency keys, upload events, processed messages)
+    maintenance_interval_s: int = Field(default=3600, ge=1)
+    processed_message_ttl_days: int = Field(default=7, ge=1)
 
     # Watchdog (Table 12). Divide the task timeouts by 60 in the demo environment.
     watchdog_interval_s: int = 60

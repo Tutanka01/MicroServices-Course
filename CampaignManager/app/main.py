@@ -1,5 +1,6 @@
 """Application entry point of the Campaign Manager service."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
 from app.api import briefs, campaigns, health, jobs, packages
+from app.background.maintenance import maintenance_loop
 from app.clients.auth import AuthClient
 from app.clients.files import FilesClient
 from app.clients.guidelines import GuidelinesClient
@@ -51,9 +53,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.auth_client = AuthClient(settings.auth_base_url, *timeouts)
     app.state.guidelines_client = GuidelinesClient(settings.guidelines_base_url, *timeouts)
+    stop = asyncio.Event()
+    app.state.maintenance_task = asyncio.create_task(
+        maintenance_loop(app.state.sessionmaker, settings, stop)
+    )
     try:
         yield
     finally:
+        stop.set()
+        await app.state.maintenance_task
         for name in ("files_client", "auth_client", "guidelines_client"):
             await getattr(app.state, name).aclose()
         await engine.dispose()
