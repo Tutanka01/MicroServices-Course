@@ -9,18 +9,23 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 )
 
 // Options holds what the handlers need. Later steps add their dependencies
-// here (token verifiers, metrics) and their routes in routes.
+// here (metrics) and their routes in routes.
 type Options struct {
 	// Logger is the base logger. Each request gets a child carrying its correlationId.
 	Logger *slog.Logger
 	// Files holds the use cases behind the file routes. When it is nil, only
 	// the health routes are served (tests of the middlewares).
 	Files *files.Service
+	// Users verifies the user JWT of the public routes (RS256, JWT_CONTRACT.md).
+	Users *auth.UserVerifier
+	// Links issues and verifies the personal download tokens (D10).
+	Links *auth.LinkTokens
 	// UploadTimeout bounds one upload, from the first byte to the answer (§7).
 	// Zero means config.UploadDeadline; tests use shorter values.
 	UploadTimeout time.Duration

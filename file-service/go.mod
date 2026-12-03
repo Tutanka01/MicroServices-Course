@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/caarlos0/env/v11 v11.4.2
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/minio/minio-go/v7 v7.4.1
 	modernc.org/sqlite v1.64.0
 )

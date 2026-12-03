@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/buildinfo"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
@@ -138,7 +139,25 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
-	handler := httpapi.NewHandler(httpapi.Options{Logger: logger, Files: service})
+	// Tokens: a missing or unreadable public key stops the service at once,
+	// rather than answering 401 to every user later.
+	publicKey, err := auth.LoadPublicKey(cfg.Auth.JWTPublicKeyPath)
+	if err != nil {
+		logger.Error("cannot load the JWT public key", logging.Err(err))
+		return exitError
+	}
+	users, err := auth.NewUserVerifier(publicKey, nil)
+	if err != nil {
+		logger.Error("cannot use the JWT public key", logging.Err(err))
+		return exitError
+	}
+	links, err := auth.NewLinkTokens([]byte(cfg.Auth.DownloadTokenSecret.Reveal()), cfg.Auth.DownloadLinkTTL, nil)
+	if err != nil {
+		logger.Error("cannot set up the download tokens", logging.Err(err))
+		return exitError
+	}
+
+	handler := httpapi.NewHandler(httpapi.Options{Logger: logger, Files: service, Users: users, Links: links})
 	srv := httpapi.NewServer(cfg.HTTPAddr, handler, logger)
 
 	var lc net.ListenConfig

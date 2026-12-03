@@ -11,8 +11,9 @@ LDFLAGS     := -s -w \
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
 DEV_ENV     := deploy/minio/dev.env
 DEV_COMPOSE := docker compose --env-file $(DEV_ENV) -f docker-compose.dev.yml
+DEV_KEYS    := data/dev
 
-.PHONY: help build run run-dev test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run run-dev dev-keys test test-integration cover dev-env dev-up dev-down dev-clean fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -25,13 +26,15 @@ run: build ## Build and run the service
 
 # Like test-integration, the secrets stay inside the recipe. Variables already
 # set in the environment (FS_HTTP_ADDR, FS_LOG_LEVEL...) are kept.
-run-dev: build dev-env ## Run the service on the host against the dev stack (make dev-up first)
-	@mkdir -p data
+run-dev: build dev-env dev-keys ## Run the service on the host against the dev stack (make dev-up first)
 	@set -a && . ./$(DEV_ENV) && set +a && \
 	FS_MINIO_ENDPOINT="$${FS_MINIO_ENDPOINT:-127.0.0.1:$${FS_DEV_MINIO_PORT:-9000}}" \
 	FS_DB_PATH="$${FS_DB_PATH:-data/file.db}" \
-	FS_JWT_PUBLIC_KEY_PATH="$${FS_JWT_PUBLIC_KEY_PATH:-deploy/dev/jwt_public.pem}" \
+	FS_JWT_PUBLIC_KEY_PATH="$${FS_JWT_PUBLIC_KEY_PATH:-$(DEV_KEYS)/jwt_public.pem}" \
 	./$(BIN_DIR)/$(BINARY) run
+
+dev-keys: ## Generate the local key pair that stands in for the auth service (git-ignored)
+	@sh deploy/dev/gen-dev-keys.sh $(DEV_KEYS)
 
 test: ## Run unit tests with the race detector
 	go test -race -count=1 ./...
