@@ -1,0 +1,37 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose      # HTTP response bodies must be closed
+    - errorlint      # use errors.Is / errors.As with wrapped errors
+    - noctx          # HTTP requests must carry a context
+    - sqlclosecheck  # sql.Rows / sql.Stmt must be closed
+    - rowserrcheck   # rows.Err() must be checked
+    - gosec          # basic security checks
+    - misspell
+    - unconvert
+    - errname
+  settings:
+    errcheck:
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Tutanka01/MicroServices-Course/file-service
