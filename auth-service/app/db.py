@@ -213,3 +213,15 @@ def get_profile_version(database_path: str, company_id: str, version: str | None
     finally:
         connection.close()
     return dict(row) if row else None
+
+def database_is_ready(database_path: str) -> bool:
+    """True when the database file can be opened and read."""
+    try:
+        connection = connect(database_path)
+        try:
+            connection.execute("SELECT 1 FROM companies LIMIT 1").fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        return False
+    return True
