@@ -33,6 +33,7 @@ TASK_TYPE = "BRIEF_ANALYSIS"
 WAITING = (AnalysisStatus.PENDING.value, AnalysisStatus.ANALYSING.value)
 # Shown when the worker's output is unusable; the worker's own messages are already user-safe.
 ANALYSIS_FAILED_MESSAGE = "The brief could not be analysed. Upload it again or try another file."
+ANALYSIS_TIMEOUT_MESSAGE = "The brief analysis took too long. Upload the brief again."
 
 log = structlog.get_logger()
 
@@ -90,17 +91,30 @@ async def apply_result(session: AsyncSession, event: ResultEvent) -> None:
         brief.analysis_error = event.error.message if event.error else ANALYSIS_FAILED_MESSAGE
         campaign_status = CampaignStatus.ANALYSIS_FAILED
 
+    await _move_campaign(session, brief, campaign_status)
+
+
+async def fail_timed_out(session: AsyncSession, brief: Brief) -> None:
+    """Watchdog: the analysis never answered. The caller checked the brief is still waiting."""
+    brief.analysis_status = AnalysisStatus.FAILED.value
+    brief.analysis_error = ANALYSIS_TIMEOUT_MESSAGE
+    await _move_campaign(session, brief, CampaignStatus.ANALYSIS_FAILED)
+
+
+async def _move_campaign(session: AsyncSession, brief: Brief, status: CampaignStatus) -> None:
+    """Give the campaign the outcome of its latest brief; an older brief never moves it."""
     latest = await latest_brief(session, brief.campaign_id, brief.company_id)
-    if latest is not None and latest.id == brief.id:  # an older brief never moves the campaign
-        await session.execute(
-            update(Campaign)
-            .where(
-                Campaign.id == brief.campaign_id,
-                Campaign.company_id == brief.company_id,
-                Campaign.status == CampaignStatus.BRIEF_UPLOADED.value,
-            )
-            .values(status=campaign_status.value, updated_at=utcnow())
+    if latest is None or latest.id != brief.id:
+        return
+    await session.execute(
+        update(Campaign)
+        .where(
+            Campaign.id == brief.campaign_id,
+            Campaign.company_id == brief.company_id,
+            Campaign.status == CampaignStatus.BRIEF_UPLOADED.value,
         )
+        .values(status=status.value, updated_at=utcnow())
+    )
 
 
 def _summary(event: ResultEvent) -> dict | None:

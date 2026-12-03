@@ -15,6 +15,7 @@ from app import __version__
 from app.api import briefs, campaigns, health, jobs, metrics, packages
 from app.background.dispatcher import dispatch_loop
 from app.background.maintenance import maintenance_loop
+from app.background.watchdog import watchdog_loop
 from app.clients.auth import AuthClient
 from app.clients.files import FilesClient
 from app.clients.guidelines import GuidelinesClient
@@ -62,6 +63,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.maintenance_task = asyncio.create_task(
         maintenance_loop(app.state.sessionmaker, settings, stop)
     )
+    app.state.watchdog_task = asyncio.create_task(
+        watchdog_loop(app.state.sessionmaker, settings, stop)
+    )
     app.state.dispatch_wake = asyncio.Event()  # set by POST /generate
     app.state.dispatch_task = None
     if broker is not None:
@@ -73,6 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         stop.set()
         await app.state.maintenance_task
+        await app.state.watchdog_task
         if app.state.dispatch_task is not None:
             await app.state.dispatch_task
         if broker is not None:

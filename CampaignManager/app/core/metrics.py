@@ -32,6 +32,9 @@ RESULTS_CONSUMED = Counter(
     "(applied, duplicate, invalid, unhandled, requeued).",
     ["outcome"],
 )
+TASKS_TIMED_OUT = Counter(
+    "tasks_timed_out_total", "Tasks and brief analyses failed by the watchdog.", ["task_type"]
+)
 ASSETS_RETRIED = Counter("assets_retried_total", "Failed assets sent again by a user retry.")
 FILES_COMPENSATED = Counter(
     "files_compensated_total",
