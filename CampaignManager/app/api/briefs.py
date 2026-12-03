@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from app.core.errors import ValidationFailedError
+from app.core.metrics import BRIEFS_UPLOADED
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
 from app.domain.brief_validation import (
@@ -89,6 +90,7 @@ async def upload_brief(
         content_type=content_type,
         content=content,
     )
+    BRIEFS_UPLOADED.inc()
     return BriefOut(
         briefId=brief.id,
         campaignId=campaign_id,

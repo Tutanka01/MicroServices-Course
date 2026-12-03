@@ -11,7 +11,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
-from app.api import briefs, campaigns, health, jobs, packages
+from app.api import briefs, campaigns, health, jobs, metrics, packages
 from app.background.maintenance import maintenance_loop
 from app.clients.auth import AuthClient
 from app.clients.files import FilesClient
@@ -20,6 +20,7 @@ from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.core.metrics import MetricsMiddleware
 from app.core.security import load_public_key
 from app.db.database import create_engine, db_ready_check, init_db
 
@@ -80,10 +81,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.add_middleware(CorrelationIdMiddleware)
+    app.add_middleware(MetricsMiddleware)  # outermost: also times the correlation middleware
     register_error_handlers(app)
     health.init_readiness_checks(app)
 
     app.include_router(health.router)
+    app.include_router(metrics.router)
 
     api_router = APIRouter(prefix=API_PREFIX)
     api_router.include_router(campaigns.router)

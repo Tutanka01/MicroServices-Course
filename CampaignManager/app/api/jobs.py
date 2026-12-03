@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.metrics import IDEMPOTENT_REPLAYS, JOBS_CREATED
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
 from app.db.models import Task
@@ -83,6 +84,7 @@ async def generate(
     req_hash = idempotency.request_hash(campaign_id, body.model_dump())
     stored = await idempotency.replay(session, user.company_id, key, req_hash, ttl_hours)
     if stored is not None:
+        IDEMPOTENT_REPLAYS.inc()
         return JobAccepted(**stored)
 
     job, _ = await generation_service.create_job(
@@ -107,7 +109,9 @@ async def generate(
         stored = await idempotency.replay(session, user.company_id, key, req_hash, ttl_hours)
         if stored is None:
             raise
+        IDEMPOTENT_REPLAYS.inc()
         return JobAccepted(**stored)
+    JOBS_CREATED.inc()
     return accepted
 
 
