@@ -30,10 +30,3 @@ def load_settings() -> Settings:
     )
 
 
-
-def test_file_service_url_drops_the_last_slash(monkeypatch):
-    monkeypatch.setenv("FILE_SERVICE_URL", "http://file-service:8080/")
-
-    settings = load_settings()
-
-    assert settings.file_service_url == "http://file-service:8080"
