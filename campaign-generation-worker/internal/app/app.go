@@ -229,21 +229,34 @@ var errNotImplemented = errors.New("not implemented yet")
 // newHandlers builds the task handlers from the configuration.
 //
 // Text generation uses the HTTP clients of best-practices, auth-company and
-// file-service, and the LLM provider of GW_LLM_PROVIDER behind llm.Generator
-// (one call + at most one repair, each bounded by the scaled LLM timeout).
-// Packaging (step 4.3) is not implemented yet: its tasks fail with a
-// non-retryable INTERNAL_ERROR, because a fake success would make the
-// campaign manager believe a file exists.
-func newHandlers(cfg config.Config, logger *slog.Logger, obs client.Observer) (map[domain.TaskType]task.Handler, error) {
+// file-service, and the LLM provider of GW_LLM_PROVIDER behind the circuit
+// breaker (D12) and llm.Generator (one call + at most one repair, each bounded
+// by the scaled LLM timeout). Packaging (step 4.3) is not implemented yet: its
+// tasks fail with a non-retryable INTERNAL_ERROR, because a fake success would
+// make the campaign manager believe a file exists.
+//
+// m receives the metrics of the HTTP calls and of the breaker; nil means none.
+func newHandlers(cfg config.Config, logger *slog.Logger, m *metrics.Metrics) (map[domain.TaskType]task.Handler, error) {
 	provider, err := newProvider(cfg, logger)
 	if err != nil {
 		return nil, err
 	}
+	breakerCfg := llm.BreakerConfig{OpenDuration: cfg.BreakerOpenDuration(), Logger: logger}
+	var httpObserver client.Observer // stays a nil interface without metrics
+	if m != nil {
+		httpObserver = m
+		breakerCfg.OnStateChange = func(_, to llm.BreakerState) { m.BreakerStateChanged(to.String()) }
+	}
+	breaker := llm.NewBreaker(provider, breakerCfg)
+	if m != nil {
+		m.WatchBreaker(func() float64 { return float64(breaker.State()) })
+	}
+
 	opts := client.Options{
 		ConnectTimeout:        cfg.HTTPClient.ConnectTimeout,
 		ResponseHeaderTimeout: cfg.HTTPClient.ResponseHeaderTimeout,
 		TransferTimeout:       cfg.HTTPClient.TransferTimeout,
-		Observer:              obs,
+		Observer:              httpObserver,
 	}
 	guidelines, err := client.NewBestPractices(cfg.Services.BestPracticesURL, opts)
 	if err != nil {
@@ -262,7 +275,7 @@ func newHandlers(cfg config.Config, logger *slog.Logger, obs client.Observer) (m
 		domain.TaskTypeText: task.TextHandler{
 			Profiles:   profiles,
 			Guidelines: guidelines,
-			LLM:        llm.Generator{Provider: provider, CallTimeout: cfg.LLMTimeout()},
+			LLM:        llm.Generator{Provider: breaker, CallTimeout: cfg.LLMTimeout()},
 			Files:      fileStore{files},
 		},
 		domain.TaskTypePackaging: task.HandlerFunc(func(_ context.Context, body []byte) ([]domain.ResultAsset, error) {

@@ -229,8 +229,15 @@ or retry copy again without running the task a second time.
 ### 5.3 Circuit breaker
 
 - After **5 consecutive** LLM failures, the worker stops calling the provider for **30 s**, then lets one test call through.
-- While the breaker is open, tasks are postponed. A postponement **does not use an attempt**. Each task can be postponed at most 3 times.
-- Only provider failures count towards opening it. Invalid input and refusals by the model do not.
+  If it succeeds the breaker closes; if it fails the breaker opens again. Each replica has its own breaker.
+- Only provider failures count towards opening it: timeouts, HTTP 429 and 5xx (`AI_PROVIDER_TIMEOUT`,
+  `AI_PROVIDER_RATE_LIMITED`, `AI_PROVIDER_UNAVAILABLE`). Answers that show the provider works (a rejected request, a
+  refusal, an output that breaks the format) and cancellations neither open nor close it.
+- While the breaker is open, tasks are postponed: a copy with the **same attempt** goes to the 60 s retry queue. A
+  postponement **does not use an attempt**. Each task run can be postponed at most 3 times (AMQP header `deferrals`,
+  kept by the retry queues); after that, `CIRCUIT_OPEN` uses attempts like any temporary error.
+- A postponed delivery has an outcome: it does not count towards the poison-message limit (3 deliveries of the same
+  attempt without an outcome).
 
 ### 5.4 Idempotency
 

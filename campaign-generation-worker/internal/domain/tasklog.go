@@ -32,7 +32,8 @@ type LogEntry struct {
 	// Attempt is the latest attempt delivered for this run.
 	Attempt int
 	State   TaskState
-	// Deliveries counts the deliveries of Attempt (redeliveries included).
+	// Deliveries counts the deliveries of Attempt (redeliveries included) that
+	// did not end with a deferral: a deferral is an outcome (D12).
 	Deliveries int
 	// RetryPublished is set once the retry copy of Attempt is confirmed by the broker.
 	RetryPublished bool

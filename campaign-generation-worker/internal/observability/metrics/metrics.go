@@ -4,13 +4,15 @@
 // Labels never carry a companyId, a taskId or any other unbounded value. Each
 // metric is added in the step that creates the behaviour it measures
 // (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
-// calls (step 2.2), attempts and publish failures (step 3.2).
+// calls (step 2.2), attempts and publish failures (step 3.2), circuit breaker
+// (step 3.3).
 package metrics
 
 import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,6 +35,10 @@ var AttemptBuckets = []float64{1, 2, 3, 4, 5}
 
 // publishKinds are the kinds of gw_publish_failures_total (task.Publish*).
 var publishKinds = []string{"started", "result", "retry"}
+
+// breakerStates are the states of the circuit breaker, as label values of
+// gw_circuit_breaker_transitions_total (llm.BreakerState.String).
+var breakerStates = []string{"closed", "open", "half-open"}
 
 // unknownTaskType replaces a task type the worker does not handle, so that a
 // malformed message cannot create new label values.
@@ -59,6 +65,11 @@ type Metrics struct {
 
 	httpRequests *prometheus.CounterVec
 	httpDuration *prometheus.HistogramVec
+
+	breakerTransitions *prometheus.CounterVec
+	// breakerState returns the gauge value of the breaker state; nil until
+	// WatchBreaker (0, closed).
+	breakerState atomic.Pointer[func() float64]
 }
 
 // New registers the metrics on a new registry. amqpConnected is called at
@@ -99,6 +110,10 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Help:    "Duration of calls to internal services until the response headers, in seconds.",
 			Buckets: HTTPDurationBuckets,
 		}, []string{"dependency"}),
+		breakerTransitions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gw_circuit_breaker_transitions_total",
+			Help: "State changes of the LLM circuit breaker, by new state.",
+		}, []string{"to"}),
 	}
 
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -117,8 +132,18 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 		return 0
 	})
 
+	breakerState := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "gw_circuit_breaker_state",
+		Help: "State of the LLM circuit breaker: 0 closed, 1 open, 2 half-open.",
+	}, func() float64 {
+		if f := m.breakerState.Load(); f != nil {
+			return (*f)()
+		}
+		return 0
+	})
+
 	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.attempts, m.publishFailures,
-		m.httpRequests, m.httpDuration, buildInfo, connected)
+		m.httpRequests, m.httpDuration, m.breakerTransitions, buildInfo, connected, breakerState)
 
 	// Export the series of every task type from the start (at 0), so that
 	// dashboards and rate() see them before the first task.
@@ -130,7 +155,25 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	for _, k := range publishKinds {
 		m.publishFailures.WithLabelValues(k)
 	}
+	for _, st := range breakerStates {
+		m.breakerTransitions.WithLabelValues(st)
+	}
 	return m
+}
+
+// WatchBreaker makes gw_circuit_breaker_state follow state, called at each
+// scrape (so an open breaker whose open time is over shows as half-open).
+func (m *Metrics) WatchBreaker(state func() float64) {
+	m.breakerState.Store(&state)
+}
+
+// BreakerStateChanged counts a state change of the circuit breaker; to is
+// "closed", "open" or "half-open" (else counted as "other").
+func (m *Metrics) BreakerStateChanged(to string) {
+	if !slices.Contains(breakerStates, to) {
+		to = "other"
+	}
+	m.breakerTransitions.WithLabelValues(to).Inc()
 }
 
 // Handler serves the metrics in the Prometheus exposition format.

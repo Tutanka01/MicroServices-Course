@@ -172,3 +172,31 @@ func TestAttemptsAndPublishFailures(t *testing.T) {
 	}
 	assert.NotContains(t, body, "attacker-chosen-value")
 }
+
+func TestCircuitBreakerMetrics(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	body := scrape(t, m)
+	assert.Contains(t, body, "gw_circuit_breaker_state 0", "closed until a breaker is watched")
+	assert.Contains(t, body, `gw_circuit_breaker_transitions_total{to="open"} 0`)
+
+	var state atomic.Int64
+	m.WatchBreaker(func() float64 { return float64(state.Load()) })
+	state.Store(1)
+	m.BreakerStateChanged("open")
+	m.BreakerStateChanged("open")
+	m.BreakerStateChanged("half-open")
+	m.BreakerStateChanged("attacker-chosen-value")
+
+	body = scrape(t, m)
+	for _, want := range []string{
+		"gw_circuit_breaker_state 1",
+		`gw_circuit_breaker_transitions_total{to="open"} 2`,
+		`gw_circuit_breaker_transitions_total{to="half-open"} 1`,
+		`gw_circuit_breaker_transitions_total{to="closed"} 0`,
+		`gw_circuit_breaker_transitions_total{to="other"} 1`,
+	} {
+		assert.Contains(t, body, want)
+	}
+	state.Store(2)
+	assert.Contains(t, scrape(t, m), "gw_circuit_breaker_state 2", "read at each scrape")
+}

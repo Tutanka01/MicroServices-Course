@@ -14,9 +14,8 @@ The generation worker has two jobs, and no public API:
 > Status: text generation works end to end with the simulated LLM provider (`GW_LLM_PROVIDER=simulated`): profile and
 > guideline from auth-company and best-practices, prompt, generation with one repair, Markdown stored in file-service,
 > `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
-> dead-lettering). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
-> (`GW_LLM_PROVIDER=openai` stops the worker at startup), the circuit breaker, the reconnect supervisor and the bounded
-> shutdown grace.
+> dead-lettering, circuit breaker with deferrals). Not yet: packaging (valid package tasks fail with `INTERNAL_ERROR`, not retried), the OpenAI provider
+> (`GW_LLM_PROVIDER=openai` stops the worker at startup), the reconnect supervisor and the bounded shutdown grace.
 
 ## Requirements
 
@@ -119,6 +118,8 @@ with code 1 and `restart: unless-stopped` starts it again (the reconnect supervi
 | `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |
 | `gw_task_attempts` | histogram: attempt that ended each run, success or final failure (buckets 1 to 5) | `task_type` |
 | `gw_publish_failures_total` | counter: publishes not confirmed by the broker, each try counted | `kind` (`started`, `result`, `retry`) |
+| `gw_circuit_breaker_state` | gauge: LLM circuit breaker, `0` closed, `1` open, `2` half-open | none |
+| `gw_circuit_breaker_transitions_total` | counter: breaker state changes | `to` (`closed`, `open`, `half-open`) |
 | `gw_http_client_requests_total` | counter: calls to internal services | `dependency` (`best-practices`, `auth-company`, `file-service`), `code_class` (`2xx`, `4xx`, `5xx`, `error` when no answer) |
 | `gw_http_client_duration_seconds` | histogram: time until the response headers (buckets 5 ms to 20 s) | `dependency` |
 

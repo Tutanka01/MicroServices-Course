@@ -19,6 +19,8 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/devstubs"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/llm"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/metrics"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
 )
 
@@ -149,6 +151,48 @@ func TestTextHandlerErrorsWithDevStubs(t *testing.T) {
 	te, ok := errors.AsType[*domain.TaskError](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, domain.CodeTenantMismatch, te.Code)
+}
+
+// The text handler calls the provider through the circuit breaker, whose
+// state and transitions are exported.
+func TestBreakerWiredWithMetrics(t *testing.T) {
+	_, url := devStubs(t)
+	cfg := handlerConfig(t, url)
+	require.NoError(t, os.WriteFile(cfg.LLM.SimControlFile, []byte(`{"latencyMs": [0, 0], "errorRate": 1, "errorType": "5xx"}`), 0o600))
+	m := metrics.New(metrics.Build{}, nil)
+	handlers, err := newHandlers(cfg, quietLogger, m)
+	require.NoError(t, err)
+	h := handlers[domain.TaskTypeText]
+
+	for range llm.DefaultBreakerFailures {
+		_, err := h.Handle(t.Context(), textTask(t, "task_789_breaker", map[string]any{}))
+		te, ok := errors.AsType[*domain.TaskError](err)
+		require.True(t, ok, "%v", err)
+		require.Equal(t, domain.CodeAIProviderUnavailable, te.Code)
+	}
+	_, err = h.Handle(t.Context(), textTask(t, "task_789_breaker", map[string]any{}))
+	te, ok := errors.AsType[*domain.TaskError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, domain.CodeCircuitOpen, te.Code)
+
+	families, err := m.Registry().Gather()
+	require.NoError(t, err)
+	seen := 0
+	for _, f := range families {
+		switch f.GetName() {
+		case "gw_circuit_breaker_state":
+			seen++
+			assert.InDelta(t, 1, f.GetMetric()[0].GetGauge().GetValue(), 0, "open")
+		case "gw_circuit_breaker_transitions_total":
+			for _, mt := range f.GetMetric() {
+				if mt.GetLabel()[0].GetValue() == "open" {
+					seen++
+					assert.InDelta(t, 1, mt.GetCounter().GetValue(), 0)
+				}
+			}
+		}
+	}
+	assert.Equal(t, 2, seen)
 }
 
 func TestPackagingNotImplemented(t *testing.T) {

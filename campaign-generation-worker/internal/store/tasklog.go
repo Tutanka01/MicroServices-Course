@@ -172,6 +172,17 @@ func (l *TaskLog) RecordRetryScheduled(ctx context.Context, taskID string, run, 
 		string(domain.StateInProgress), string(domain.StateRetryScheduled))
 }
 
+// RecordDeferral records that the current delivery of the attempt ended with
+// a deferral (D12: breaker open, a copy with the same attempt was confirmed):
+// it no longer counts as a delivery without an outcome, so deferred copies
+// never bring the attempt closer to the poison limit. It fails with
+// domain.ErrLogConflict if the run has an outcome or moved to another attempt.
+func (l *TaskLog) RecordDeferral(ctx context.Context, taskID string, run, attempt int) error {
+	return l.update(ctx, "record deferral", `UPDATE task_log SET deliveries = deliveries - 1, updated_at = ?
+		WHERE task_id = ? AND run = ? AND attempt = ? AND state = ? AND deliveries > 0`,
+		l.now().UnixMilli(), taskID, run, attempt, string(domain.StateInProgress))
+}
+
 // MarkRetryPublished records that the retry copy of the attempt was confirmed.
 func (l *TaskLog) MarkRetryPublished(ctx context.Context, taskID string, run, attempt int) error {
 	return l.update(ctx, "mark retry published", `UPDATE task_log SET retry_published = 1, updated_at = ?

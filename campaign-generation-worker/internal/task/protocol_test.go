@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/llm"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/store"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
@@ -510,6 +511,50 @@ func TestCircuitOpenDefersThenRetries(t *testing.T) {
 	}, e.pub.messageTypes(t), "task.started at each processed delivery, no failed result")
 }
 
+// failingProvider always answers like a provider that is down.
+type failingProvider struct{ calls atomic.Int32 }
+
+func (p *failingProvider) Name() string { return "down" }
+
+func (p *failingProvider) Generate(context.Context, llm.Request) (llm.Response, error) {
+	p.calls.Add(1)
+	return llm.Response{}, domain.NewError(domain.CodeAIProviderUnavailable, errors.New("503"))
+}
+
+// D12 with the real breaker (step 3.3): 5 provider failures open it; then a
+// task is deferred without using an attempt and without calling the
+// provider, 3 times; the 4th CIRCUIT_OPEN uses an attempt.
+func TestOpenBreakerDefersTasks(t *testing.T) {
+	provider := &failingProvider{}
+	breaker := llm.NewBreaker(provider, llm.BreakerConfig{OpenDuration: time.Hour})
+	e := newEnv(t, "", func(ctx context.Context) ([]domain.ResultAsset, error) {
+		_, err := breaker.Generate(ctx, llm.Request{})
+		return nil, err
+	})
+
+	for run := 1; run <= llm.DefaultBreakerFailures; run++ {
+		out, _ := e.deliver(context.Background(), taskBody(t, run, 1))
+		require.Equal(t, task.OutcomeRetried, out)
+	}
+	require.Equal(t, llm.BreakerOpen, breaker.State())
+	calls := provider.calls.Load()
+
+	body := taskBody(t, 99, 1)
+	for n := range task.MaxDeferrals {
+		out, ack := e.deliverDeferred(context.Background(), body, n)
+		require.Equal(t, task.OutcomeDeferred, out, "deferral %d", n+1)
+		assert.Equal(t, 1, ack.acks)
+		cp := e.pub.retries[len(e.pub.retries)-1]
+		assert.InDelta(t, 1, decode(t, cp.msg.Body)["attempt"], 0, "same attempt")
+		assert.Equal(t, task.RetryDelay60s, cp.delay)
+		body = cp.msg.Body
+	}
+	out, _ := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
+	require.Equal(t, task.OutcomeRetried, out, "the 4th CIRCUIT_OPEN counts as a failure")
+	assert.InDelta(t, 2, decode(t, e.pub.retries[len(e.pub.retries)-1].msg.Body)["attempt"], 0)
+	assert.Equal(t, calls, provider.calls.Load(), "the provider is not called while the breaker is open")
+}
+
 func TestCircuitOpenOnLastAttemptWithoutBudgetFails(t *testing.T) {
 	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
 	out, ack := e.deliverDeferred(context.Background(), taskBody(t, 1, domain.MaxAttempts), task.MaxDeferrals)
@@ -544,12 +589,11 @@ func TestPoisonLimitCountsDeferrals(t *testing.T) {
 	assert.Equal(t, task.OutcomeSucceeded, out)
 }
 
-// Deferrals raise the poison limit, they do not remove it.
-func TestPoisonStillFiresAfterDeferrals(t *testing.T) {
-	const deferrals = 2
-	e := newEnv(t, "", nil)
-	body := taskBody(t, 1, 1)
-	for range task.DefaultMaxDeliveries + deferrals {
+// abandon delivers body n times with the given deferrals header, each
+// delivery abandoned mid-task (crash or stop): no outcome.
+func (e *env) abandon(t *testing.T, body []byte, deferrals, n int) {
+	t.Helper()
+	for range n {
 		ctx, cancel := context.WithCancel(context.Background())
 		e.h.fn = func(ctx context.Context) ([]domain.ResultAsset, error) {
 			cancel()
@@ -559,11 +603,52 @@ func TestPoisonStillFiresAfterDeferrals(t *testing.T) {
 		out, _ := e.deliverDeferred(ctx, body, deferrals)
 		require.Equal(t, task.OutcomeRequeued, out)
 	}
+}
 
-	out, ack := e.deliverDeferred(context.Background(), body, deferrals)
+// The deferrals header does not raise the poison limit: only deliveries
+// without an outcome count, whatever the header says.
+func TestPoisonLimitIgnoresTheDeferralsHeader(t *testing.T) {
+	e := newEnv(t, "", nil)
+	body := taskBody(t, 1, 1)
+	e.abandon(t, body, task.MaxDeferrals, task.DefaultMaxDeliveries)
+
+	out, ack := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
 	assert.Equal(t, task.OutcomeFailed, out)
 	assert.Equal(t, 1, ack.nacks)
-	assert.Equal(t, int32(task.DefaultMaxDeliveries+deferrals), e.h.calls.Load(), "the handler is not called again")
+	assert.Equal(t, int32(task.DefaultMaxDeliveries), e.h.calls.Load(), "the handler is not called again")
+}
+
+// Step 3.1 known limit, settled: deferrals of attempt 1 travel with the retry
+// copy (the budget is per run) but do not loosen the poison limit of attempt 2.
+func TestDeferralsOfAnEarlierAttemptKeepThePoisonLimit(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
+	body := taskBody(t, 1, 1)
+	for n := range task.MaxDeferrals {
+		out, _ := e.deliverDeferred(context.Background(), body, n)
+		require.Equal(t, task.OutcomeDeferred, out)
+	}
+	e.h.fn = failWith(domain.CodeAIProviderUnavailable)
+	out, _ := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
+	require.Equal(t, task.OutcomeRetried, out)
+	next := e.pub.retries[len(e.pub.retries)-1]
+	require.Equal(t, task.MaxDeferrals, next.deferrals)
+
+	e.abandon(t, next.msg.Body, next.deferrals, task.DefaultMaxDeliveries)
+	out, ack := e.deliverDeferred(context.Background(), next.msg.Body, next.deferrals)
+	assert.Equal(t, task.OutcomeFailed, out, "poison after %d deliveries of attempt 2", task.DefaultMaxDeliveries)
+	assert.Equal(t, 1, ack.nacks)
+}
+
+// A deferred delivery is an outcome: it is taken off the poison count.
+func TestDeferredDeliveriesAreNotCounted(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
+	body := taskBody(t, 1, 1)
+	out, _ := e.deliver(context.Background(), body)
+	require.Equal(t, task.OutcomeDeferred, out)
+	entry, _, err := e.log.Get(context.Background(), "task_789_linkedin_post", 1)
+	require.NoError(t, err)
+	assert.Zero(t, entry.Deliveries)
+	assert.Equal(t, domain.StateInProgress, entry.State)
 }
 
 // A replayed retry (task log RETRY_SCHEDULED) keeps the deferrals of the delivery.

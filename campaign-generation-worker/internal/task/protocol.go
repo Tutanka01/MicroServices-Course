@@ -24,6 +24,7 @@ type TaskLog interface {
 	Get(ctx context.Context, taskID string, run int) (domain.LogEntry, bool, error)
 	RecordFinal(ctx context.Context, taskID string, run, attempt int, state domain.TaskState, result []byte) error
 	RecordRetryScheduled(ctx context.Context, taskID string, run, attempt int) error
+	RecordDeferral(ctx context.Context, taskID string, run, attempt int) error
 	MarkRetryPublished(ctx context.Context, taskID string, run, attempt int) error
 }
 
@@ -47,6 +48,8 @@ const (
 
 // HeaderDeferrals is the AMQP header that counts the breaker deferrals of a
 // task run (D12). It is set on every copy of the task the worker publishes.
+// It only holds the deferral budget: the poison limit ignores it (the task
+// log takes deferred deliveries off its count).
 const HeaderDeferrals = "deferrals"
 
 // Retry says where a task copy goes and what travels with it besides the body.
@@ -250,9 +253,9 @@ func (p *Processor) process(ctx context.Context, d Delivery, rep *report) Outcom
 	case entry.State == domain.StateRetryScheduled:
 		// The error of the attempt is gone: the copy waits the attempt's tier.
 		return p.publishRetry(ctx, d, e, retryDelay(e.Attempt, 0), deferrals, entry.RetryPublished)
-	// A deferral is not recorded in the task log: each deferred copy comes
-	// back as one more delivery of the same attempt, so it raises the limit.
-	case entry.Deliveries > p.cfg.MaxDeliveries+deferrals:
+	// A delivery that ended with a deferral is not counted (RecordDeferral):
+	// only deliveries left without an outcome bring the attempt closer to it.
+	case entry.Deliveries > p.cfg.MaxDeliveries:
 		log.Error("poison message: too many deliveries without an outcome",
 			logging.Event("poison_message"), slog.Int("deliveries", entry.Deliveries))
 		te := domain.NewError(domain.CodeInternalError, fmt.Errorf("attempt delivered %d times without an outcome", entry.Deliveries))
@@ -422,14 +425,20 @@ func (p *Processor) publishRetry(ctx context.Context, d Delivery, e domain.Envel
 }
 
 // publishDeferral publishes a copy of the task with the same attempt and one
-// more deferral, then acks the delivery (D12). Nothing is recorded in the task
-// log: if the delivery comes back before the ack, the attempt simply runs again.
+// more deferral, then acks the delivery (D12). The state of the run does not
+// change (a RETRY_SCHEDULED state would make the deferred copy look like a
+// handled redelivery): only the delivery is taken off the poison count. If
+// the delivery comes back before the ack, the attempt simply runs again.
 func (p *Processor) publishDeferral(ctx context.Context, d Delivery, e domain.Envelope, deferrals int) Outcome {
 	next := deferrals + 1
 	id := domain.ResultMessageID(e.TaskID, e.Run, e.Attempt, fmt.Sprintf("campaign.task.deferral.%d", next))
 	if !p.publishCopy(ctx, d, e, e.Attempt, id, Retry{Queue: taskQueues[e.TaskType], Delay: deferDelay, Deferrals: next}) {
 		p.settle(d, false, true)
 		return OutcomeRequeued
+	}
+	if err := p.cfg.Log.RecordDeferral(ctx, e.TaskID, e.Run, e.Attempt); err != nil {
+		// The copy is out: at worst this delivery counts towards the poison limit.
+		logging.FromContext(ctx).Warn("cannot record deferral", logging.Err(err))
 	}
 	p.settle(d, true, false)
 	return OutcomeDeferred

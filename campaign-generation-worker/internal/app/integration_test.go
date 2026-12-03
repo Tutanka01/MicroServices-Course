@@ -389,3 +389,50 @@ func TestIntegrationRejectedFailsAtOnce(t *testing.T) {
 	assert.Equal(t, false, errObj["retriesExhausted"])
 	assert.Len(t, takeMessages(t, observer, deadLetterQueue, taskID), 1)
 }
+
+// Step 3.3 through the broker: once the breaker is open (5 provider failures,
+// open for 30 s at TIME_SCALE=1), a task is deferred 3 times with the same
+// attempt through campaign.retry.60s; the deferrals header survives the
+// dead-lettering back to campaign.generation, so the 4th CIRCUIT_OPEN uses
+// an attempt, and the run ends after attempt 4.
+func TestIntegrationOpenBreakerDefersTasks(t *testing.T) {
+	cfg := testConfig(t)
+	conn := dialTest(t, cfg)
+	observer := observerConn(t)
+	rec := simulatedWorker(t, cfg, conn, `{"latencyMs": [0, 0], "errorRate": 1, "errorType": "5xx"}`)
+
+	// Task A uses 4 attempts: 4 provider failures, the breaker stays closed.
+	dead, _ := queueStats(t, conn, deadLetterQueue)
+	inject(t, conn, textTask(t, "task_it_a_"+strconv.FormatInt(time.Now().UnixNano(), 36), map[string]any{}))
+	require.Eventually(t, func() bool {
+		d, _ := queueStats(t, conn, deadLetterQueue)
+		return d == dead+1
+	}, 30*time.Second, 100*time.Millisecond, "task A dead-lettered")
+	before, _ := rec.calls()
+
+	// Task B: attempt 1 is the 5th failure and opens the breaker.
+	taskB := "task_it_b_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	results, _ := queueStats(t, conn, messaging.QueueResults)
+	inject(t, conn, textTask(t, taskB, map[string]any{}))
+	require.Eventually(t, func() bool {
+		d, _ := queueStats(t, conn, deadLetterQueue)
+		return d == dead+2
+	}, 45*time.Second, 100*time.Millisecond, "task B dead-lettered")
+
+	attempts, _ := rec.calls()
+	assert.Equal(t, []int{1, 2, 2, 2, 2, 3, 4}, attempts[len(before):],
+		"attempt 2 deferred 3 times, then CIRCUIT_OPEN uses attempts")
+	r, _ := queueStats(t, conn, messaging.QueueResults)
+	assert.Equal(t, results+8, r, "7 task.started (one per processed delivery) + 1 task.failed")
+
+	if observer == nil {
+		return
+	}
+	msgs := takeMessages(t, observer, messaging.QueueResults, taskB)
+	require.Len(t, msgs, 8)
+	failed := msgs[7]
+	assert.Equal(t, domain.MessageTypeFailed, failed["messageType"])
+	errObj := failed["error"].(map[string]any)
+	assert.Equal(t, string(domain.CodeCircuitOpen), errObj["code"])
+	assert.Equal(t, true, errObj["retriesExhausted"])
+}
