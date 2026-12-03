@@ -13,6 +13,7 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/domain"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/metrics"
 )
 
 // maxJSONBodyBytes bounds a JSON request body (§6.1).
@@ -93,6 +94,11 @@ func (a *api) downloadFile(w http.ResponseWriter, r *http.Request) {
 	// 404 like an unknown one (D9).
 	content, err := a.opts.Files.Open(r.Context(), who.CompanyID, fileID)
 	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			// Worth watching: someone holding a valid credential asks for a file
+			// that is not theirs, or no longer there.
+			a.opts.Metrics.SecurityEvent(metrics.SecurityDownloadNotFound)
+		}
 		a.fail(w, r, err)
 		return
 	}
@@ -143,6 +149,7 @@ func (a *api) marketingUser(r *http.Request) (auth.Principal, error) {
 	if p.Role != auth.RoleMarketingUser {
 		logging.FromContext(r.Context()).WarnContext(r.Context(), "role refused",
 			logging.Event("insufficient_role"), slog.String(logging.KeyUserID, p.UserID))
+		a.opts.Metrics.SecurityEvent(metrics.SecurityInsufficientRole)
 		return auth.Principal{}, domain.ErrInsufficientRole
 	}
 	return p, nil
@@ -153,6 +160,7 @@ func (a *api) marketingUser(r *http.Request) (auth.Principal, error) {
 func (a *api) tokenRefused(r *http.Request, err error) {
 	logging.FromContext(r.Context()).WarnContext(r.Context(), "token refused",
 		logging.Event("invalid_token"), logging.Err(err))
+	a.opts.Metrics.SecurityEvent(metrics.SecurityInvalidToken)
 }
 
 // bearerToken returns the token of an "Authorization: Bearer <token>" header,

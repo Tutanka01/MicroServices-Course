@@ -90,7 +90,7 @@ func TestCorrelationID(t *testing.T) {
 			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen = CorrelationID(r.Context())
 			})
-			h := withMiddlewares(inner, newTestLogger(&logs))
+			h := withMiddlewares(inner, newTestLogger(&logs), nil)
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			if tt.header != "" {
 				r.Header.Set(HeaderCorrelationID, tt.header)
@@ -140,7 +140,7 @@ func TestPanicBecomesInternalError(t *testing.T) {
 	mux.HandleFunc("GET /boom", func(http.ResponseWriter, *http.Request) {
 		panic("nil map in handler")
 	})
-	h := withMiddlewares(router{mux: mux}, newTestLogger(&logs))
+	h := withMiddlewares(router{mux: mux}, newTestLogger(&logs), nil)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/boom", nil)
 	r.Header.Set(HeaderCorrelationID, "corr-panic")
 	w := httptest.NewRecorder()
@@ -173,7 +173,7 @@ func TestPanicAfterWrite(t *testing.T) {
 		panic("too late")
 	})
 	var logs bytes.Buffer
-	h := withMiddlewares(inner, newTestLogger(&logs))
+	h := withMiddlewares(inner, newTestLogger(&logs), nil)
 
 	// The response has started: the connection must be aborted, so that the
 	// client cannot take the short body for a complete one.
@@ -193,7 +193,7 @@ func TestPanicAfterWrite(t *testing.T) {
 
 func TestAbortHandlerPanicIsPropagated(t *testing.T) {
 	inner := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
-	h := withMiddlewares(inner, newTestLogger(&bytes.Buffer{}))
+	h := withMiddlewares(inner, newTestLogger(&bytes.Buffer{}), nil)
 
 	defer func() {
 		err, _ := recover().(error)
@@ -223,7 +223,7 @@ func TestAccessLogHasNoQueryStringOrHeaders(t *testing.T) {
 		"method":  "GET",
 		"route":   "/health/live",
 		"status":  float64(200),
-		"level":   "INFO",
+		"level":   "DEBUG", // a successful probe: not worth an info line every few seconds
 		"service": "file-service",
 	}
 	for k, v := range want {

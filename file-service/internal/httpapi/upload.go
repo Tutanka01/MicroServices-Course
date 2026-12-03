@@ -89,6 +89,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, in files.UploadInpu
 	status := http.StatusOK
 	if stored.Created {
 		status = http.StatusCreated
+		a.opts.Metrics.BytesUploaded(string(stored.File.Kind), stored.File.SizeBytes)
 	}
 	writeJSON(w, status, newStoredFile(stored.File))
 }

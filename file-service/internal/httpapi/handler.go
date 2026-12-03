@@ -12,10 +12,10 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/metrics"
 )
 
-// Options holds what the handlers need. Later steps add their dependencies
-// here (metrics) and their routes in routes.
+// Options holds what the handlers need.
 type Options struct {
 	// Logger is the base logger. Each request gets a child carrying its correlationId.
 	Logger *slog.Logger
@@ -26,6 +26,13 @@ type Options struct {
 	Users *auth.UserVerifier
 	// Links issues and verifies the personal download tokens (D10).
 	Links *auth.LinkTokens
+	// Metrics records what the handlers do. Nil records nothing.
+	Metrics *metrics.Metrics
+	// Ready lists the dependencies probed by /health/ready.
+	Ready []ReadyCheck
+	// Draining reports that the service is shutting down: /health/ready then
+	// answers 503 so that no new request is routed to this replica.
+	Draining func() bool
 	// UploadTimeout bounds one upload, from the first byte to the answer (§7).
 	// Zero means config.UploadDeadline; tests use shorter values.
 	UploadTimeout time.Duration
@@ -53,12 +60,16 @@ func NewHandler(opts Options) http.Handler {
 	a := &api{opts: opts}
 	mux := http.NewServeMux()
 	a.routes(mux)
-	return withMiddlewares(router{mux: mux}, opts.Logger)
+	return withMiddlewares(router{mux: mux}, opts.Logger, opts.Metrics)
 }
 
 // routes registers every endpoint, with Go 1.22 method and path patterns.
 func (a *api) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /health/live", a.live)
+	mux.HandleFunc("GET "+LivePath, a.live)
+	mux.HandleFunc("GET "+ReadyPath, a.ready)
+	if a.opts.Metrics != nil {
+		mux.Handle("GET "+MetricsPath, a.opts.Metrics.Handler())
+	}
 	if a.opts.Files == nil {
 		return
 	}
@@ -77,19 +88,10 @@ func (a *api) routes(mux *http.ServeMux) {
 }
 
 // withMiddlewares wraps h, outermost first: correlation ID (needed by the
-// others), access log (sees the final status, including a recovered panic),
-// panic recovery.
-func withMiddlewares(h http.Handler, logger *slog.Logger) http.Handler {
-	return correlate(logger)(accessLog(recoverPanics(h)))
-}
-
-type healthBody struct {
-	Status string `json:"status"`
-}
-
-// live answers 200 as long as the process can serve HTTP (SAD Table 12).
-func (a *api) live(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, healthBody{Status: "ok"})
+// others), access log and request metrics (they see the final status,
+// including a recovered panic), panic recovery.
+func withMiddlewares(h http.Handler, logger *slog.Logger, m *metrics.Metrics) http.Handler {
+	return correlate(logger)(accessLog(m)(recoverPanics(h)))
 }
 
 // router serves the registered routes, and answers unknown routes (404) and

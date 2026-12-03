@@ -6,9 +6,11 @@
 //
 // Usage:
 //
-//	file-service [run]     load the configuration (FS_* variables) and serve HTTP
-//	                       until SIGINT or SIGTERM (default command)
-//	file-service version   print version information
+//	file-service [run]        load the configuration (FS_* variables) and serve HTTP
+//	                          until SIGINT or SIGTERM (default command)
+//	file-service healthcheck  probe /health/ready of the server running in the same
+//	                          container; exit 0 when it answers 200
+//	file-service version      print version information
 package main
 
 import (
@@ -25,10 +27,12 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/buildinfo"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/domain"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/httpapi"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/janitor"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/metrics"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/storage"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/store"
 )
@@ -66,6 +70,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch command {
 	case "run":
 		return serve(ctx, stdout, stderr)
+	case "healthcheck":
+		return healthcheck(os.Getenv("FS_HTTP_ADDR"), stderr)
 	case "version", "--version", "-v":
 		_, _ = fmt.Fprintln(stdout, buildinfo.Get())
 		return exitOK
@@ -118,7 +124,8 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 
 	// The client is not connected here: MinIO may start after the service. The
 	// readiness probe reports it.
-	objects, err := storage.NewMinIO(storage.MinIOConfig{
+	recorder := metrics.New(metrics.Build{Version: info.Version, GoVersion: info.GoVersion})
+	minioStore, err := storage.NewMinIO(storage.MinIOConfig{
 		Endpoint:  cfg.MinIO.Endpoint,
 		AccessKey: cfg.MinIO.AccessKey.Reveal(),
 		SecretKey: cfg.MinIO.SecretKey.Reveal(),
@@ -129,6 +136,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		logger.Error("cannot configure the object storage", logging.Err(err))
 		return exitError
 	}
+	objects := storage.WithErrorHook(minioStore, func(op storage.Op) { recorder.StorageError(string(op)) })
 
 	service, err := files.New(files.Options{
 		Repository:     db,
@@ -159,7 +167,19 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
-	handler := httpapi.NewHandler(httpapi.Options{Logger: logger, Files: service, Users: users, Links: links})
+	handler := httpapi.NewHandler(httpapi.Options{
+		Logger:  logger,
+		Files:   service,
+		Users:   users,
+		Links:   links,
+		Metrics: recorder,
+		Ready: []httpapi.ReadyCheck{
+			{Name: "sqlite", Check: db.Ping},
+			{Name: "minio", Check: objects.Ping},
+		},
+		// From the stop signal on, the gateway must send nothing new here.
+		Draining: func() bool { return ctx.Err() != nil },
+	})
 	srv := httpapi.NewServer(cfg.HTTPAddr, handler, logger)
 
 	var lc net.ListenConfig
@@ -179,6 +199,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		PendingTimeout: cfg.Lifecycle.PendingTimeout,
 		Interval:       cfg.Lifecycle.JanitorInterval,
 		Logger:         logger,
+		OnRun:          func(r janitor.Report) { recordJanitorRun(recorder, r) },
 	})
 	if err != nil {
 		logger.Error("cannot build the janitor", logging.Err(err))
@@ -202,13 +223,28 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// recordJanitorRun turns the report of a janitor run into metrics.
+func recordJanitorRun(m *metrics.Metrics, r janitor.Report) {
+	m.FilesDeleted(string(domain.ReasonRetention), r.Expired)
+	m.FilesDeleted(string(domain.ReasonAbandoned), r.Abandoned)
+	switch {
+	case r.Err != nil:
+		m.JanitorRun(metrics.JanitorError)
+	case r.PurgeFailed > 0:
+		m.JanitorRun(metrics.JanitorPartial)
+	default:
+		m.JanitorRun(metrics.JanitorOK)
+	}
+}
+
 func printUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage: file-service [command]
 
 Commands:
-  run        start the HTTP server (default)
-  version    print version information
-  help       show this help
+  run          start the HTTP server (default)
+  healthcheck  probe /health/ready of the local server (Docker HEALTHCHECK)
+  version      print version information
+  help         show this help
 
 Configuration comes from FS_* environment variables (see .env.example).
 `)

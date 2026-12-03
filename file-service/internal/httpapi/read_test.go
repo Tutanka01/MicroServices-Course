@@ -312,7 +312,7 @@ func TestServeContentBrokenTransfer(t *testing.T) {
 	srv := httptest.NewServer(withMiddlewares(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := &brokenBody{Reader: bytes.NewReader(data), failAfter: 10_000}
 		a.serveContent(w, r, files.Content{File: f, Body: body})
-	}), logger))
+	}), logger, nil))
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if err != nil {

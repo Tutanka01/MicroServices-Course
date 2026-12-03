@@ -21,6 +21,7 @@ func (a *api) deleteFiles(w http.ResponseWriter, r *http.Request) {
 
 	var (
 		deleted int
+		reason  = domain.ReasonCompensation
 		err     error
 	)
 	switch {
@@ -31,6 +32,7 @@ func (a *api) deleteFiles(w http.ResponseWriter, r *http.Request) {
 	case campaignID != "" && q.Has("run"):
 		err = domain.Invalid("run is only allowed with taskId.")
 	case campaignID != "":
+		reason = domain.ReasonCampaign
 		deleted, err = a.opts.Files.DeleteByCampaign(r.Context(), companyID, campaignID)
 	default:
 		run := 0 // every run of the task
@@ -45,6 +47,7 @@ func (a *api) deleteFiles(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	a.opts.Metrics.FilesDeleted(string(reason), deleted)
 	writeJSON(w, http.StatusOK, deletedCount{Deleted: deleted})
 }
 
@@ -57,5 +60,6 @@ func (a *api) deleteCompanyFiles(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	a.opts.Metrics.FilesDeleted(string(domain.ReasonCompanyClosed), deleted)
 	writeJSON(w, http.StatusAccepted, deletedCount{Deleted: deleted})
 }

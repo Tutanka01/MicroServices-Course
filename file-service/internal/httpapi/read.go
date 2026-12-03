@@ -101,6 +101,7 @@ func (a *api) serveContent(w http.ResponseWriter, r *http.Request, content files
 	}
 	// The name is empty: the Content-Type is already set, nothing is guessed.
 	http.ServeContent(w, r, "", modTime, body)
+	a.opts.Metrics.BytesDownloaded(string(f.Kind), body.n)
 
 	if body.err != nil && r.Context().Err() == nil {
 		logging.FromContext(r.Context()).ErrorContext(r.Context(), "file transfer broken by a storage error",

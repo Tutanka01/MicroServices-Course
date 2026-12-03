@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/metrics"
 )
 
 // Headers set by Traefik on every request it forwards. An internal route never
@@ -29,6 +30,7 @@ func (a *api) internalOnly(next http.HandlerFunc) http.Handler {
 				logging.FromContext(r.Context()).WarnContext(r.Context(),
 					"internal route called through a proxy, refused",
 					logging.Event("internal_route_forwarded"))
+				a.opts.Metrics.SecurityEvent(metrics.SecurityForwarded)
 				WriteError(w, r, errRouteNotFound)
 				return
 			}
