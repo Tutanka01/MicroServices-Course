@@ -68,6 +68,8 @@ func (a *api) routes(mux *http.ServeMux) {
 	mux.Handle("GET /internal/v1/files/{fileId}", a.internalOnly(a.fileReference))
 	mux.Handle("GET /internal/v1/files/{fileId}/content", a.internalOnly(a.fileContent)) // GET also matches HEAD
 	mux.Handle("POST /internal/v1/files/{fileId}/download-links", a.internalOnly(a.createDownloadLink))
+	mux.Handle("DELETE /internal/v1/files", a.internalOnly(a.deleteFiles))
+	mux.Handle("DELETE /internal/v1/companies/{companyId}/files", a.internalOnly(a.deleteCompanyFiles))
 
 	// Public routes: the only ones Traefik routes (PathPrefix(/api/v1/files)).
 	mux.HandleFunc("GET /api/v1/files/{fileId}/download", a.downloadFile)

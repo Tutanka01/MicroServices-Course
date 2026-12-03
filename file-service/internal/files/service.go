@@ -46,6 +46,10 @@ type Repository interface {
 	DeletePending(ctx context.Context, f domain.File) (bool, error)
 	AbandonPending(ctx context.Context, f domain.File, now time.Time) (bool, error)
 	Get(ctx context.Context, companyID, fileID string) (domain.File, error)
+	MarkDeletingByTask(ctx context.Context, companyID, taskID string, run int, now time.Time) ([]domain.File, error)
+	MarkDeletingByCampaign(ctx context.Context, companyID, campaignID string, now time.Time) ([]domain.File, error)
+	MarkDeletingByCompany(ctx context.Context, companyID string, now time.Time) ([]domain.File, error)
+	MarkDeleted(ctx context.Context, companyID, fileID string) (bool, error)
 }
 
 // Options configures a Service.
