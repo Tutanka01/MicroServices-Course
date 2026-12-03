@@ -27,6 +27,7 @@ import (
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/httpapi"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/janitor"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/storage"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/store"
@@ -97,7 +98,8 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		slog.Any("config", cfg),
 	)
 
-	ctx = logging.WithLogger(ctx, logger)
+	ctx, stopJanitor := context.WithCancel(logging.WithLogger(ctx, logger))
+	defer stopJanitor()
 
 	// Opening the database is not tied to the stop signal: a start interrupted
 	// half-way through a migration helps nobody. It is bounded instead.
@@ -168,8 +170,32 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	logger.Info("http server listening", slog.String("addr", ln.Addr().String()))
 
-	if err := httpapi.Serve(ctx, srv, ln, httpapi.ShutdownTimeout); err != nil {
-		logger.Error("http server stopped with an error", logging.Err(err))
+	// The janitor of this replica (D15). It stops with the same signal as the
+	// server; the database is closed only once both have returned.
+	cleaner, err := janitor.New(janitor.Options{
+		Repository:     db,
+		Purger:         service,
+		Retention:      cfg.Lifecycle.Retention,
+		PendingTimeout: cfg.Lifecycle.PendingTimeout,
+		Interval:       cfg.Lifecycle.JanitorInterval,
+		Logger:         logger,
+	})
+	if err != nil {
+		logger.Error("cannot build the janitor", logging.Err(err))
+		_ = ln.Close()
+		return exitError
+	}
+	janitorDone := make(chan struct{})
+	go func() {
+		defer close(janitorDone)
+		cleaner.Run(ctx)
+	}()
+
+	serveErr := httpapi.Serve(ctx, srv, ln, httpapi.ShutdownTimeout)
+	stopJanitor() // also when the server failed without a signal
+	<-janitorDone
+	if serveErr != nil {
+		logger.Error("http server stopped with an error", logging.Err(serveErr))
 		return exitError
 	}
 	logger.Info("file-service stopped")
