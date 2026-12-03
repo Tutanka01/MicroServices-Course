@@ -1,5 +1,6 @@
 """Access to the SQLite database of the service (auth_db)."""
 
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -120,3 +121,95 @@ def create_company_with_user(
     finally:
         connection.close()
     return {"userId": user_id, "companyId": company_id}
+
+
+
+def find_user_by_email(database_path: str, email: str) -> dict | None:
+    """Return the user with this email (any capitalisation), or None."""
+    connection = connect(database_path)
+    try:
+        row = connection.execute(
+            "SELECT id, company_id, email, password_hash, role FROM users WHERE email = ?",
+            (email,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None
+
+
+
+
+def get_current_profile(database_path: str, company_id: str) -> dict | None:
+    """Return the current brand profile version of a company, or None."""
+    connection = connect(database_path)
+    try:
+        row = connection.execute(
+            "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+            "created_at FROM brand_profile_versions WHERE company_id = ? AND is_current = 1",
+            (company_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None
+
+
+
+
+def create_profile_version(database_path: str, company_id: str, profile: dict, updated_by: str) -> dict:
+    """Save a new brand profile version (brand_v2, brand_v3...) and make it the current one.
+
+    Old versions are never changed or deleted: campaigns keep using the version they started with (BR5).
+    """
+    connection = connect(database_path)
+    try:
+        with connection:
+            # Writing first locks the database, so two saves at the same time cannot get the same number
+            connection.execute(
+                "UPDATE brand_profile_versions SET is_current = 0 WHERE company_id = ? AND is_current = 1",
+                (company_id,),
+            )
+            last_number = connection.execute(
+                "SELECT MAX(version_number) FROM brand_profile_versions WHERE company_id = ?",
+                (company_id,),
+            ).fetchone()[0]
+            number = last_number + 1
+            connection.execute(
+                "INSERT INTO brand_profile_versions (company_id, version, version_number, name, logo_file_id, "
+                "colours, mission, vision, background, updated_by, created_at, is_current) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                (
+                    company_id,
+                    f"brand_v{number}",
+                    number,
+                    profile["name"],
+                    profile["logoFileId"],
+                    json.dumps(profile["colours"]),
+                    profile["mission"],
+                    profile["vision"],
+                    profile["background"],
+                    updated_by,
+                    now_utc(),
+                ),
+            )
+    finally:
+        connection.close()
+    return get_current_profile(database_path, company_id)
+
+
+
+
+def get_profile_version(database_path: str, company_id: str, version: str | None) -> dict | None:
+    """Return one brand profile version of a company (the current one when version is None), or None."""
+    query = (
+        "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+        "created_at, is_current FROM brand_profile_versions WHERE company_id = ? AND "
+    )
+    connection = connect(database_path)
+    try:
+        if version is None:
+            row = connection.execute(query + "is_current = 1", (company_id,)).fetchone()
+        else:
+            row = connection.execute(query + "version = ?", (company_id, version)).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None

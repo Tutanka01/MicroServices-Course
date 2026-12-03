@@ -39,3 +39,78 @@ class RegisterResponse(BaseModel):
     email: str
     fullName: str
     role: str
+
+
+
+
+class LoginRequest(BaseModel):
+    """Body of POST /api/v1/auth/login (architecture document, Table 7)."""
+
+    email: Email
+    password: Annotated[str, Field(min_length=1, max_length=64)]
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_in_bcrypt(cls, password: str) -> str:
+        if len(password.encode("utf-8")) > 72:
+            raise ValueError("Password is too long.")
+        return password
+
+
+class LoginResponse(BaseModel):
+    """The access token the frontend sends as 'Authorization: Bearer <accessToken>'."""
+
+    accessToken: str
+    tokenType: str = "Bearer"
+    expiresIn: int  # seconds
+
+
+class PublicKeyResponse(BaseModel):
+    """The public key the other services use to check the tokens."""
+
+    kid: str
+    algorithm: str
+    publicKeyPem: str
+
+
+
+
+class BrandProfileResponse(BaseModel):
+    """One version of the brand profile of a company (FR3)."""
+
+    companyId: str
+    version: str
+    name: str
+    logoFileId: str | None
+    colours: list[str]
+    mission: str
+    vision: str
+    background: str
+    updatedAt: str
+
+
+
+
+Colour = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^#[0-9A-Fa-f]{6}$")]
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+# Format of the File Service ids: "file_" + 26 characters (a-z, 2-7)
+FileId = Annotated[str, StringConstraints(pattern=r"^file_[a-z2-7]{26}$")]
+
+
+class BrandProfileUpdate(BaseModel):
+    """Body of PUT /api/v1/company/profile (architecture document, Table 7). Replaces the whole profile."""
+
+    name: Name
+    logoFileId: FileId | None = None
+    colours: Annotated[list[Colour], Field(max_length=10)] = []
+    mission: LongText = ""
+    vision: LongText = ""
+    background: LongText = ""
+
+
+
+
+class InternalBrandProfileResponse(BrandProfileResponse):
+    """A brand profile version for other services. current = false when a newer version exists."""
+
+    current: bool
