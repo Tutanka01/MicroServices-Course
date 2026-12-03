@@ -102,18 +102,26 @@ func TestNewRequiresItsOptions(t *testing.T) {
 	}
 }
 
-// hookedObjects runs afterPut once the object is stored, before Put returns:
-// the moment where another replica or the janitor can change the row.
+// hookedObjects runs a hook around Put, while the row of the upload is still
+// PENDING: the moment where another replica, a deletion or the janitor can
+// change it. beforePut runs before the object exists, afterPut once it is
+// stored and before Put returns.
 type hookedObjects struct {
 	storage.ObjectStore
-	afterPut func(key string)
+	beforePut func(key string)
+	afterPut  func(key string)
 }
 
 func (h hookedObjects) Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error {
+	if h.beforePut != nil {
+		h.beforePut(key)
+	}
 	if err := h.ObjectStore.Put(ctx, key, r, size, contentType); err != nil {
 		return err
 	}
-	h.afterPut(key)
+	if h.afterPut != nil {
+		h.afterPut(key)
+	}
 	return nil
 }
 
@@ -233,5 +241,68 @@ func TestUploadReturnsTheAvailableFile(t *testing.T) {
 	if got.Status != domain.StatusAvailable || got.SHA256 != want.SHA256 || got.AvailableAt == nil ||
 		!got.AvailableAt.Equal(*want.AvailableAt) || !got.CreatedAt.Equal(want.CreatedAt) || got.ObjectKey != want.ObjectKey {
 		t.Errorf("returned %+v\nstored   %+v", got, want)
+	}
+}
+
+// A compensation arrives while the bytes of the same run are coming in (the
+// worker is slower than the campaign-manager's decision). The upload loses:
+// nothing is visible and nothing is left in the storage.
+func TestUploadDeletedWhileReceiving(t *testing.T) {
+	var fx fixture
+	fx = newFixture(t, func(o *files.Options) {
+		o.Objects = hookedObjects{ObjectStore: o.Objects, afterPut: func(string) {
+			if n, err := fx.service.DeleteByTask(context.Background(), companyA, taskID, 1); err != nil || n != 1 {
+				t.Errorf("DeleteByTask = %d, %v; want 1 file", n, err)
+			}
+		}}
+	})
+
+	_, err := fx.service.Upload(context.Background(), assetInput())
+
+	if !errors.Is(err, domain.ErrUploadInProgress) {
+		t.Fatalf("Upload error = %v, want a conflict", err)
+	}
+	if keys := fx.objects.Keys(); len(keys) != 0 {
+		t.Errorf("objects left behind: %v", keys)
+	}
+	if _, found, err := fx.store.FindLiveByTaskKey(context.Background(), companyA, taskID, 1, domain.KindAsset); err != nil || found {
+		t.Errorf("a compensated file is live: found=%v err=%v", found, err)
+	}
+}
+
+// Same race, and the object storage fails just when the losing upload removes
+// its object. The row was already DELETED (the deletion found no object yet):
+// it must go back to DELETING, or nothing would ever remove these bytes.
+func TestUploadDeletedWhileReceivingAndObjectNotRemovable(t *testing.T) {
+	var fx fixture
+	fx = newFixture(t, func(o *files.Options) {
+		// The deletion runs before the object exists: it has nothing to remove
+		// and marks the row DELETED.
+		o.Objects = hookedObjects{ObjectStore: o.Objects, beforePut: func(string) {
+			if _, err := fx.service.DeleteByTask(context.Background(), companyA, taskID, 1); err != nil {
+				t.Errorf("DeleteByTask: %v", err)
+			}
+			fx.objects.FailNext(storage.OpRemove, nil) // the upload's own removal
+		}}
+	})
+
+	_, err := fx.service.Upload(context.Background(), assetInput())
+
+	if !errors.Is(err, domain.ErrUploadInProgress) {
+		t.Fatalf("Upload error = %v, want a conflict", err)
+	}
+	deleting, err := fx.store.ListDeleting(context.Background(), t0.Add(time.Second), 10)
+	if err != nil || len(deleting) != 1 {
+		t.Fatalf("DELETING rows = %d, err = %v; want the row back for the janitor", len(deleting), err)
+	}
+	if len(fx.objects.Keys()) != 1 {
+		t.Fatalf("objects = %v, want the one that could not be removed", fx.objects.Keys())
+	}
+	// The janitor's next pass removes it.
+	if err := fx.service.Purge(context.Background(), deleting[0]); err != nil {
+		t.Fatalf("Purge: %v", err)
+	}
+	if len(fx.objects.Keys()) != 0 {
+		t.Errorf("objects left after the purge: %v", fx.objects.Keys())
 	}
 }

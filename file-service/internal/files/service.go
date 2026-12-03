@@ -17,8 +17,9 @@
 //   - Errors returned to the caller are *domain.Error values (possibly wrapping
 //     a cause for the logs), except a cancelled context, which is returned as
 //     is: the client went away and nobody reads the answer.
-//   - Nothing here logs a file name given by a client, an object key or file
-//     content: identifiers only.
+//   - Nothing here logs a file name given by a client or file content:
+//     identifiers only. (The text of a storage error names the object key,
+//     which is made of the company, the kind and the file identifier.)
 package files
 
 import (
@@ -50,6 +51,7 @@ type Repository interface {
 	MarkDeletingByCampaign(ctx context.Context, companyID, campaignID string, now time.Time) ([]domain.File, error)
 	MarkDeletingByCompany(ctx context.Context, companyID string, now time.Time) ([]domain.File, error)
 	MarkDeleted(ctx context.Context, companyID, fileID string) (bool, error)
+	ReopenDeletion(ctx context.Context, companyID, fileID string, now time.Time) (bool, error)
 }
 
 // Options configures a Service.

@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/domain"
@@ -131,5 +134,41 @@ func TestUploadLogoThroughTheGateway(t *testing.T) {
 
 	if w := api.do(r); w.Code != http.StatusCreated {
 		t.Errorf("status = %d, body = %s", w.Code, w.Body)
+	}
+}
+
+// A client announces a body and sends none. The refusal must not wait for
+// that body: net/http would otherwise try to read it before answering.
+func TestRefusalDoesNotWaitForTheBody(t *testing.T) {
+	api := newTestAPI(t)
+	addr := serveTestAPI(t, api)
+
+	for name, request := range map[string]string{
+		"logo without token": "POST /api/v1/files/logos HTTP/1.1\r\nHost: x\r\nContent-Type: image/png\r\nContent-Length: 100000\r\n\r\n",
+		"upload with a bad kind": "POST /internal/v1/files?companyId=" + companyA + "&kind=video HTTP/1.1\r\nHost: x\r\n" +
+			"Content-Type: text/markdown\r\nContent-Length: 100000\r\n\r\n",
+		"unknown route": "POST /api/v1/files/nothing HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var d net.Dialer
+			conn, err := d.DialContext(t.Context(), "tcp", addr)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, err := conn.Write([]byte(request)); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("no answer while the body is pending: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode < 400 || !resp.Close {
+				t.Errorf("status = %d, Connection: close = %v; want an error that closes the connection", resp.StatusCode, resp.Close)
+			}
+		})
 	}
 }

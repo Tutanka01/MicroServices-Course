@@ -41,6 +41,11 @@ import (
 // replica to finish its migration included).
 const startupTimeout = 30 * time.Second
 
+// handlerCleanupTimeout is how long the process waits, after the HTTP server
+// has stopped, for the handlers cut by the end of the grace period. With the
+// 25 s of the server it stays under the 30 s stop_grace_period of the container.
+const handlerCleanupTimeout = 4 * time.Second
+
 const (
 	exitOK    = 0
 	exitError = 1
@@ -180,7 +185,8 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		// From the stop signal on, the gateway must send nothing new here.
 		Draining: func() bool { return ctx.Err() != nil },
 	})
-	srv := httpapi.NewServer(cfg.HTTPAddr, handler, logger)
+	var inFlight httpapi.InFlight
+	srv := httpapi.NewServer(cfg.HTTPAddr, inFlight.Wrap(handler), logger)
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.WithoutCancel(ctx), "tcp", srv.Addr)
@@ -215,6 +221,12 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	serveErr := httpapi.Serve(ctx, srv, ln, httpapi.ShutdownTimeout)
 	stopJanitor() // also when the server failed without a signal
 	<-janitorDone
+	// When the grace period expired, the connections were cut but some
+	// handlers are still releasing what they held: let them, before the
+	// database is closed (deferred above).
+	if !inFlight.Wait(handlerCleanupTimeout) {
+		logger.Warn("some requests were still running when the service stopped")
+	}
 	if serveErr != nil {
 		logger.Error("http server stopped with an error", logging.Err(serveErr))
 		return exitError

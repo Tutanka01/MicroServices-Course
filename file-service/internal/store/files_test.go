@@ -490,6 +490,9 @@ func TestConditionalTransitions(t *testing.T) {
 		{"AbandonPending", domain.StatusPending, domain.StatusDeleting, func(s *store.Store, f domain.File) (bool, error) {
 			return s.AbandonPending(ctx, f, t0)
 		}},
+		{"ReopenDeletion", domain.StatusDeleted, domain.StatusDeleting, func(s *store.Store, f domain.File) (bool, error) {
+			return s.ReopenDeletion(ctx, f.CompanyID, f.ID, t0)
+		}},
 		{"MarkDeleted", domain.StatusDeleting, domain.StatusDeleted, func(s *store.Store, f domain.File) (bool, error) {
 			return s.MarkDeleted(ctx, f.CompanyID, f.ID)
 		}},

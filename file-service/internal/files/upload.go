@@ -276,8 +276,7 @@ func (s *Service) receive(ctx context.Context, f domain.File, wantSHA string, bo
 		// The row was abandoned, taken over or deleted while the bytes were
 		// coming in: this attempt lost. Its object must not outlive it.
 		if err := s.objects.Remove(cctx, f.ObjectKey); err != nil {
-			logging.FromContext(ctx).ErrorContext(ctx, "cannot remove the object of a superseded upload",
-				logging.Event("orphan_object"), logging.Err(err))
+			s.leaveToJanitor(cctx, f, err)
 		}
 		return domain.File{}, domain.ErrUploadInProgress
 	}
@@ -302,8 +301,13 @@ func (s *Service) release(ctx context.Context, f domain.File, objectMayExist boo
 	if objectMayExist {
 		if err := s.objects.Remove(cctx, f.ObjectKey); err != nil {
 			log.WarnContext(ctx, "cannot remove the object of a failed upload, left to the janitor", logging.Err(err))
-			if _, err := s.repo.AbandonPending(cctx, f, s.now()); err != nil {
-				log.WarnContext(ctx, "cannot abandon the row of a failed upload, left to the janitor", logging.Err(err))
+			abandoned, abandonErr := s.repo.AbandonPending(cctx, f, s.now())
+			switch {
+			case abandonErr != nil:
+				log.WarnContext(ctx, "cannot abandon the row of a failed upload, left to the janitor", logging.Err(abandonErr))
+			case !abandoned:
+				// The row left PENDING meanwhile (deleted or abandoned by someone else).
+				s.leaveToJanitor(cctx, f, err)
 			}
 			return
 		}
@@ -311,6 +315,21 @@ func (s *Service) release(ctx context.Context, f domain.File, objectMayExist boo
 	if _, err := s.repo.DeletePending(cctx, f); err != nil {
 		log.WarnContext(ctx, "cannot delete the row of a failed upload, left to the janitor", logging.Err(err))
 	}
+}
+
+// leaveToJanitor handles the object of an attempt whose row is no longer
+// PENDING and that could not be removed (cause). If the row is DELETING, the
+// janitor will remove the object with it. If it is already DELETED, the
+// janitor has finished with it before the object existed: the row is put back
+// to DELETING, otherwise nothing would ever lead to these bytes.
+func (s *Service) leaveToJanitor(ctx context.Context, f domain.File, cause error) {
+	log := logging.FromContext(ctx)
+	if _, err := s.repo.ReopenDeletion(ctx, f.CompanyID, f.ID, s.now()); err != nil {
+		log.ErrorContext(ctx, "object of a deleted upload may be orphaned",
+			logging.Event("orphan_object"), logging.Err(errors.Join(cause, err)))
+		return
+	}
+	log.WarnContext(ctx, "cannot remove the object of a deleted upload, left to the janitor", logging.Err(cause))
 }
 
 // transferError maps a failure of the transfer (reading the request body or

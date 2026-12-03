@@ -215,8 +215,10 @@ func TestDeleteFilesWithStorageDown(t *testing.T) {
 	}
 }
 
-// An upload still running is deleted too: its key is free at once.
-func TestDeleteFilesIncludesRunningUploads(t *testing.T) {
+// The PENDING row of an upload is deleted too, and its key is free at once.
+// (What happens to an upload that is really running at that moment is tested
+// in internal/files: TestUploadDeletedWhileReceiving.)
+func TestDeleteFilesIncludesPendingRows(t *testing.T) {
 	api := newTestAPI(t)
 	api.pendingAsset(t, api.clock.Now())
 

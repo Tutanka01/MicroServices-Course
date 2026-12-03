@@ -9,6 +9,7 @@ package metrics
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -121,11 +122,24 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
+// otherMethod replaces a method the service does not know. net/http accepts
+// any token as a method, so the raw value would let a client create as many
+// series as it likes.
+const otherMethod = "other"
+
+var knownMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, http.MethodOptions,
+}
+
 // HTTPRequest records one request. route must be a router pattern (or the
 // fixed value used for unmatched requests), never a real path.
 func (m *Metrics) HTTPRequest(route, method string, status int, took time.Duration) {
 	if m == nil {
 		return
+	}
+	if !slices.Contains(knownMethods, method) {
+		method = otherMethod
 	}
 	m.httpRequests.WithLabelValues(route, method, strconv.Itoa(status)).Inc()
 	m.httpDuration.WithLabelValues(route).Observe(took.Seconds())

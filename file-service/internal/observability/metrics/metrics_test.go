@@ -81,3 +81,25 @@ func TestNilMetricsRecordNothing(t *testing.T) {
 	m.SecurityEvent(metrics.SecurityInvalidToken)
 	m.JanitorRun(metrics.JanitorOK)
 }
+
+// A client cannot create series by inventing HTTP methods.
+func TestUnknownMethodsShareOneSeries(t *testing.T) {
+	m := metrics.New(metrics.Build{})
+	for _, method := range []string{"AAAA1", "AAAA2", "PROPFIND", "get"} {
+		m.HTTPRequest("unmatched", method, 405, time.Millisecond)
+	}
+	m.HTTPRequest("unmatched", "DELETE", 405, time.Millisecond)
+
+	got := page(t, m)
+	for _, want := range []string{
+		`fs_http_requests_total{method="other",route="unmatched",status="405"} 4`,
+		`fs_http_requests_total{method="DELETE",route="unmatched",status="405"} 1`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("metrics do not contain %q", want)
+		}
+	}
+	if strings.Contains(got, "AAAA") || strings.Contains(got, "PROPFIND") {
+		t.Error("an unknown method became a label value")
+	}
+}

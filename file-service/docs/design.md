@@ -106,6 +106,16 @@ same envelope. Three answers come from Go's `net/http` itself, with a plain-text
 that is not valid HTTP. A failure after the first bytes of a download cannot change the status:
 the connection is aborted, so the client sees a broken transfer.
 
+Limits worth knowing:
+- A download is cut after **10 minutes** (write deadline), so that a client that stops reading does
+  not hold a connection for ever. It supports `Range`: a slow client resumes where it stopped.
+- An upload over 16 MiB is sent to MinIO in parts and uses up to 16 MiB of memory while it runs.
+- A deletion does not stop an upload in flight for the same key: that upload ends with `409`. If its
+  caller then sends the file again, or sends it after the deletion, a new file is created that nobody
+  references; it is removed by the 30-day retention or by the deletion of its campaign. The
+  campaign-manager should compensate a task only once the task is final, and a worker must stop
+  uploading for a run that has a final result.
+
 ## 5. Upload flow and idempotency (D3, D6)
 
 Uploads send the **raw bytes as the request body** (D3), metadata in the query string,

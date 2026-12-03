@@ -244,6 +244,17 @@ func (s *Store) MarkDeleted(ctx context.Context, companyID, fileID string) (bool
 		string(domain.StatusDeleted), fileID, companyID, string(domain.StatusDeleting))
 }
 
+// ReopenDeletion moves a DELETED file back to DELETING (DeletedAt = now), so
+// that the janitor removes its object again. An upload uses it when it finds
+// that its row was deleted while its bytes were coming in, and it could not
+// remove the object it has just written: without it, nothing would ever lead
+// to that object. It reports false if the file is not DELETED.
+func (s *Store) ReopenDeletion(ctx context.Context, companyID, fileID string, now time.Time) (bool, error) {
+	return s.change(ctx, "reopen deletion", `UPDATE files SET status = ?, deleted_at = ?
+		WHERE id = ? AND company_id = ? AND status = ?`,
+		string(domain.StatusDeleting), formatTime(now), fileID, companyID, string(domain.StatusDeleted))
+}
+
 // --- Janitor (§5.4) ---
 //
 // The janitor methods work across companies, on at most limit rows (oldest
