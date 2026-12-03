@@ -92,7 +92,9 @@ type Services struct {
 type HTTPClient struct {
 	ConnectTimeout        time.Duration `env:"GW_HTTP_CONNECT_TIMEOUT" envDefault:"2s"`
 	ResponseHeaderTimeout time.Duration `env:"GW_HTTP_RESPONSE_HEADER_TIMEOUT" envDefault:"5s"`
-	// TransferTimeout bounds the upload or download of one file.
+	// TransferTimeout bounds the upload of a package and the download of one
+	// file. A text asset upload is bounded by ResponseHeaderTimeout instead
+	// (see MinTextTaskDeadline).
 	TransferTimeout time.Duration `env:"GW_HTTP_TRANSFER_TIMEOUT" envDefault:"20s"`
 }
 
@@ -113,6 +115,9 @@ type LLM struct {
 type OpenAI struct {
 	APIKey Secret `env:"OPENAI_API_KEY"`
 	Model  string `env:"GW_OPENAI_MODEL"`
+	// Temperature is sent when set (0 to 2); unset leaves the model default,
+	// which some reasoning models require.
+	Temperature *float64 `env:"GW_OPENAI_TEMPERATURE"`
 }
 
 // Tasks holds the per-attempt deadlines.
@@ -199,6 +204,9 @@ func (c Config) Validate() error {
 		if c.OpenAI.Model == "" {
 			add("GW_OPENAI_MODEL is required when GW_LLM_PROVIDER=openai")
 		}
+		if t := c.OpenAI.Temperature; t != nil && (math.IsNaN(*t) || *t < 0 || *t > 2) {
+			add("GW_OPENAI_TEMPERATURE must be between 0 and 2, got %v", *t)
+		}
 	default:
 		add("GW_LLM_PROVIDER must be %q or %q, got %q", ProviderSimulated, ProviderOpenAI, c.LLM.Provider)
 	}
@@ -226,6 +234,9 @@ func (c Config) Validate() error {
 	}
 
 	// Checked only when the inputs are sane, to avoid a cascade of derived errors.
+	// Every step of a text attempt has its own timeout (timing.go), so this
+	// bound holds by construction: the deadline never cuts a step that is still
+	// within its timeout.
 	if len(errs) == 0 {
 		if need := c.MinTextTaskDeadline(); c.TextTaskDeadline() <= need {
 			add("text task deadline (%s after scaling) must exceed %d LLM calls (%s each) + %d HTTP calls (%s each) = %s; "+
@@ -273,6 +284,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("fileServiceURL", c.Services.FileServiceURL),
 		slog.String("llmProvider", string(c.LLM.Provider)),
 		slog.String("openaiModel", c.OpenAI.Model),
+		slog.Any("openaiTemperature", c.OpenAI.Temperature),
 		slog.Bool("openaiKeySet", c.OpenAI.APIKey.IsSet()),
 		slog.Group("effective",
 			slog.String("llmTimeout", c.LLMTimeout().String()),

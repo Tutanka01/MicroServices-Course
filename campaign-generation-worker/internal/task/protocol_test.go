@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/llm"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/store"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
 )
@@ -198,6 +200,19 @@ func TestSuccess(t *testing.T) {
 	assert.Equal(t, domain.StateSucceeded, entry.State)
 }
 
+// The handler's context carries the correlation ID of the task, for the
+// X-Correlation-ID header of the internal HTTP calls.
+func TestHandlerContextCarriesCorrelationID(t *testing.T) {
+	var got string
+	e := newEnv(t, "", func(ctx context.Context) ([]domain.ResultAsset, error) {
+		got = logging.CorrelationID(ctx)
+		return succeed(ctx)
+	})
+	out, _ := e.deliver(context.Background(), taskBody(t, 1, 1))
+	assert.Equal(t, task.OutcomeSucceeded, out)
+	assert.Equal(t, "c0a8-41f2-job_789", got)
+}
+
 // The same message delivered to two replicas sharing the task log: one handler
 // call, identical results, the second delivery is a replay.
 func TestRedeliveryOnAnotherReplicaReplays(t *testing.T) {
@@ -341,10 +356,12 @@ func TestResultPublishFailureRequeuesThenReplays(t *testing.T) {
 	body := taskBody(t, 1, 1)
 	e.pub.failResults = 1000 // started and succeeded both fail during the budget
 
+	start := time.Now()
 	out, ack := e.deliver(context.Background(), body)
 	assert.Equal(t, task.OutcomeRequeued, out)
 	assert.Equal(t, 1, ack.requeues)
 	assert.Zero(t, ack.acks, "never ack without a confirmed outcome")
+	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond, "requeued only once the publish budget is spent")
 
 	e.pub.failResults = 0
 	out, ack = e.deliver(context.Background(), body)
@@ -400,6 +417,55 @@ func TestHandlerPanicIsRetried(t *testing.T) {
 	out, ack := e.deliver(context.Background(), taskBody(t, 1, 1))
 	assert.Equal(t, task.OutcomeRetried, out)
 	assert.Equal(t, 1, ack.acks)
+}
+
+// An abandoned task (shutdown grace over) is never reported as failed, even
+// when its handler turns the cancellation into a task error: requeued.
+func TestAbandonedTaskIsRequeuedNotFailed(t *testing.T) {
+	for _, code := range []domain.Code{domain.CodeAIProviderTimeout, domain.CodeDependencyUnavailable, domain.CodeInvalidMessage} {
+		t.Run(string(code), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			e := newEnv(t, "", func(context.Context) ([]domain.ResultAsset, error) {
+				cancel()
+				return nil, domain.NewError(code, errors.New("call cut short"))
+			})
+			out, ack := e.deliver(ctx, taskBody(t, 1, 1))
+			assert.Equal(t, task.OutcomeRequeued, out)
+			assert.Equal(t, 1, ack.requeues)
+			assert.Zero(t, ack.acks+ack.nacks)
+			assert.Equal(t, []string{domain.MessageTypeStarted}, e.pub.messageTypes(t), "no task.failed")
+			assert.Empty(t, e.pub.retries)
+
+			// The redelivery runs the task again.
+			e.h.fn = succeed
+			out, _ = e.deliver(context.Background(), taskBody(t, 1, 1))
+			assert.Equal(t, task.OutcomeSucceeded, out)
+		})
+	}
+}
+
+// A task that succeeds just as it is abandoned: the publish is cut short, the
+// delivery requeued, and the redelivery replays the recorded result once.
+func TestAbandonedAfterSuccessReplaysOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	e := newEnv(t, "", func(context.Context) ([]domain.ResultAsset, error) {
+		cancel()
+		return []domain.ResultAsset{asset}, nil
+	})
+	out, ack := e.deliver(ctx, taskBody(t, 1, 1))
+	assert.Equal(t, task.OutcomeRequeued, out)
+	assert.Equal(t, 1, ack.requeues)
+
+	e.h.fn = succeed
+	out, _ = e.deliver(context.Background(), taskBody(t, 1, 1))
+	assert.Contains(t, []task.Outcome{task.OutcomeReplayed, task.OutcomeSucceeded}, out)
+	succeeded := 0
+	for _, mt := range e.pub.messageTypes(t) {
+		if mt == domain.MessageTypeSucceeded {
+			succeeded++
+		}
+	}
+	assert.Equal(t, 1, succeeded, "one final result")
 }
 
 func TestDeadlineIsApplied(t *testing.T) {
@@ -494,6 +560,50 @@ func TestCircuitOpenDefersThenRetries(t *testing.T) {
 	}, e.pub.messageTypes(t), "task.started at each processed delivery, no failed result")
 }
 
+// failingProvider always answers like a provider that is down.
+type failingProvider struct{ calls atomic.Int32 }
+
+func (p *failingProvider) Name() string { return "down" }
+
+func (p *failingProvider) Generate(context.Context, llm.Request) (llm.Response, error) {
+	p.calls.Add(1)
+	return llm.Response{}, domain.NewError(domain.CodeAIProviderUnavailable, errors.New("503"))
+}
+
+// D12 with the real breaker (step 3.3): 5 provider failures open it; then a
+// task is deferred without using an attempt and without calling the
+// provider, 3 times; the 4th CIRCUIT_OPEN uses an attempt.
+func TestOpenBreakerDefersTasks(t *testing.T) {
+	provider := &failingProvider{}
+	breaker := llm.NewBreaker(provider, llm.BreakerConfig{OpenDuration: time.Hour})
+	e := newEnv(t, "", func(ctx context.Context) ([]domain.ResultAsset, error) {
+		_, err := breaker.Generate(ctx, llm.Request{})
+		return nil, err
+	})
+
+	for run := 1; run <= llm.DefaultBreakerFailures; run++ {
+		out, _ := e.deliver(context.Background(), taskBody(t, run, 1))
+		require.Equal(t, task.OutcomeRetried, out)
+	}
+	require.Equal(t, llm.BreakerOpen, breaker.State())
+	calls := provider.calls.Load()
+
+	body := taskBody(t, 99, 1)
+	for n := range task.MaxDeferrals {
+		out, ack := e.deliverDeferred(context.Background(), body, n)
+		require.Equal(t, task.OutcomeDeferred, out, "deferral %d", n+1)
+		assert.Equal(t, 1, ack.acks)
+		cp := e.pub.retries[len(e.pub.retries)-1]
+		assert.InDelta(t, 1, decode(t, cp.msg.Body)["attempt"], 0, "same attempt")
+		assert.Equal(t, task.RetryDelay60s, cp.delay)
+		body = cp.msg.Body
+	}
+	out, _ := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
+	require.Equal(t, task.OutcomeRetried, out, "the 4th CIRCUIT_OPEN counts as a failure")
+	assert.InDelta(t, 2, decode(t, e.pub.retries[len(e.pub.retries)-1].msg.Body)["attempt"], 0)
+	assert.Equal(t, calls, provider.calls.Load(), "the provider is not called while the breaker is open")
+}
+
 func TestCircuitOpenOnLastAttemptWithoutBudgetFails(t *testing.T) {
 	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
 	out, ack := e.deliverDeferred(context.Background(), taskBody(t, 1, domain.MaxAttempts), task.MaxDeferrals)
@@ -528,12 +638,11 @@ func TestPoisonLimitCountsDeferrals(t *testing.T) {
 	assert.Equal(t, task.OutcomeSucceeded, out)
 }
 
-// Deferrals raise the poison limit, they do not remove it.
-func TestPoisonStillFiresAfterDeferrals(t *testing.T) {
-	const deferrals = 2
-	e := newEnv(t, "", nil)
-	body := taskBody(t, 1, 1)
-	for range task.DefaultMaxDeliveries + deferrals {
+// abandon delivers body n times with the given deferrals header, each
+// delivery abandoned mid-task (crash or stop): no outcome.
+func (e *env) abandon(t *testing.T, body []byte, deferrals, n int) {
+	t.Helper()
+	for range n {
 		ctx, cancel := context.WithCancel(context.Background())
 		e.h.fn = func(ctx context.Context) ([]domain.ResultAsset, error) {
 			cancel()
@@ -543,11 +652,52 @@ func TestPoisonStillFiresAfterDeferrals(t *testing.T) {
 		out, _ := e.deliverDeferred(ctx, body, deferrals)
 		require.Equal(t, task.OutcomeRequeued, out)
 	}
+}
 
-	out, ack := e.deliverDeferred(context.Background(), body, deferrals)
+// The deferrals header does not raise the poison limit: only deliveries
+// without an outcome count, whatever the header says.
+func TestPoisonLimitIgnoresTheDeferralsHeader(t *testing.T) {
+	e := newEnv(t, "", nil)
+	body := taskBody(t, 1, 1)
+	e.abandon(t, body, task.MaxDeferrals, task.DefaultMaxDeliveries)
+
+	out, ack := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
 	assert.Equal(t, task.OutcomeFailed, out)
 	assert.Equal(t, 1, ack.nacks)
-	assert.Equal(t, int32(task.DefaultMaxDeliveries+deferrals), e.h.calls.Load(), "the handler is not called again")
+	assert.Equal(t, int32(task.DefaultMaxDeliveries), e.h.calls.Load(), "the handler is not called again")
+}
+
+// Step 3.1 known limit, settled: deferrals of attempt 1 travel with the retry
+// copy (the budget is per run) but do not loosen the poison limit of attempt 2.
+func TestDeferralsOfAnEarlierAttemptKeepThePoisonLimit(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
+	body := taskBody(t, 1, 1)
+	for n := range task.MaxDeferrals {
+		out, _ := e.deliverDeferred(context.Background(), body, n)
+		require.Equal(t, task.OutcomeDeferred, out)
+	}
+	e.h.fn = failWith(domain.CodeAIProviderUnavailable)
+	out, _ := e.deliverDeferred(context.Background(), body, task.MaxDeferrals)
+	require.Equal(t, task.OutcomeRetried, out)
+	next := e.pub.retries[len(e.pub.retries)-1]
+	require.Equal(t, task.MaxDeferrals, next.deferrals)
+
+	e.abandon(t, next.msg.Body, next.deferrals, task.DefaultMaxDeliveries)
+	out, ack := e.deliverDeferred(context.Background(), next.msg.Body, next.deferrals)
+	assert.Equal(t, task.OutcomeFailed, out, "poison after %d deliveries of attempt 2", task.DefaultMaxDeliveries)
+	assert.Equal(t, 1, ack.nacks)
+}
+
+// A deferred delivery is an outcome: it is taken off the poison count.
+func TestDeferredDeliveriesAreNotCounted(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeCircuitOpen))
+	body := taskBody(t, 1, 1)
+	out, _ := e.deliver(context.Background(), body)
+	require.Equal(t, task.OutcomeDeferred, out)
+	entry, _, err := e.log.Get(context.Background(), "task_789_linkedin_post", 1)
+	require.NoError(t, err)
+	assert.Zero(t, entry.Deliveries)
+	assert.Equal(t, domain.StateInProgress, entry.State)
 }
 
 // A replayed retry (task log RETRY_SCHEDULED) keeps the deferrals of the delivery.
@@ -577,6 +727,32 @@ type observed struct {
 type recordingObserver struct {
 	mu    sync.Mutex
 	calls []observed
+	// ended lists the attempts reported by TaskEnded; publishFailures counts
+	// PublishFailed by kind. They are kept out of calls.
+	ended           []int
+	publishFailures map[string]int
+	waits           []time.Duration
+}
+
+func (o *recordingObserver) TaskWaited(_ domain.TaskType, d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.waits = append(o.waits, d)
+}
+
+func (o *recordingObserver) TaskEnded(_ domain.TaskType, attempt int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.ended = append(o.ended, attempt)
+}
+
+func (o *recordingObserver) PublishFailed(kind string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.publishFailures == nil {
+		o.publishFailures = map[string]int{}
+	}
+	o.publishFailures[kind]++
 }
 
 func (o *recordingObserver) add(c observed) {
@@ -686,6 +862,27 @@ func TestObserver(t *testing.T) {
 	})
 }
 
+// TaskEnded reports the attempt of each new final outcome, never a replay;
+// PublishFailed counts each publish the broker refused, by kind.
+func TestObserverAttemptsAndPublishFailures(t *testing.T) {
+	e := newEnv(t, "", failWith(domain.CodeAIProviderUnavailable))
+	_, _ = e.deliver(context.Background(), taskBody(t, 1, 3))
+	assert.Empty(t, e.obs.ended, "a retry does not end the run")
+
+	body := taskBody(t, 1, domain.MaxAttempts)
+	_, _ = e.deliver(context.Background(), body)
+	_, _ = e.deliver(context.Background(), body) // replay
+	assert.Equal(t, []int{domain.MaxAttempts}, e.obs.ended)
+
+	e2 := newEnv(t, "", failWith(domain.CodeAIProviderTimeout))
+	e2.pub.failResults, e2.pub.failRetries = 1, 1000
+	out, _ := e2.deliver(context.Background(), taskBody(t, 1, 1))
+	require.Equal(t, task.OutcomeRequeued, out)
+	assert.Equal(t, 1, e2.obs.publishFailures[task.PublishStarted])
+	assert.Positive(t, e2.obs.publishFailures[task.PublishRetry])
+	assert.Zero(t, e2.obs.publishFailures[task.PublishResult])
+}
+
 // A panic in the protocol itself (here: a nil Acknowledger) still reports the
 // delivery once, as requeued (the caller recovers and requeues it).
 func TestObserverOnProtocolPanic(t *testing.T) {
@@ -694,4 +891,37 @@ func TestObserverOnProtocolPanic(t *testing.T) {
 		e.proc.Process(context.Background(), task.Delivery{Body: []byte("not json")})
 	})
 	assert.Equal(t, []observed{{call: "done", outcome: string(task.OutcomeRequeued)}}, e.obs.take())
+}
+
+// gw_task_queue_wait_seconds: only the first attempt of a task taken from its
+// queue for the first time counts; a retry or a deferral copy waited on purpose.
+func TestQueueWait(t *testing.T) {
+	published := fixedNow.Add(-1500 * time.Millisecond)
+	tests := []struct {
+		name      string
+		attempt   int
+		deferrals int
+		at        time.Time
+		want      []time.Duration
+	}{
+		{"first attempt", 1, 0, published, []time.Duration{1500 * time.Millisecond}},
+		{"publisher clock ahead", 1, 0, fixedNow.Add(time.Second), []time.Duration{0}},
+		{"no timestamp or redelivered", 1, 0, time.Time{}, nil},
+		{"retry copy", 2, 0, published, nil},
+		{"deferred copy", 1, 1, published, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, "", succeed)
+			e.proc.Process(context.Background(), task.Delivery{
+				Body: taskBody(t, 1, tt.attempt), Ack: &fakeAck{}, Deferrals: tt.deferrals, PublishedAt: tt.at,
+			})
+			assert.Equal(t, tt.want, e.obs.waits)
+		})
+	}
+	t.Run("malformed message", func(t *testing.T) {
+		e := newEnv(t, "", succeed)
+		e.proc.Process(context.Background(), task.Delivery{Body: []byte("not json"), Ack: &fakeAck{}, PublishedAt: published})
+		assert.Empty(t, e.obs.waits)
+	})
 }

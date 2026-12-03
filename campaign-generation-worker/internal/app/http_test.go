@@ -73,7 +73,7 @@ func TestRunWithoutBroker(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, code)
 	var ready health.Response
 	require.NoError(t, json.Unmarshal([]byte(body), &ready))
-	assert.Equal(t, []string{"amqp", "topology"}, ready.Failed, "the task log is writable")
+	assert.Equal(t, []string{"amqp", "topology", "consumers"}, ready.Failed, "the task log is writable")
 
 	code, body = httpGet(t, base+metricsPath)
 	assert.Equal(t, http.StatusOK, code)
@@ -126,9 +126,12 @@ func TestReadinessCheckers(t *testing.T) {
 		return body.Failed
 	}
 
-	assert.Equal(t, []string{"amqp", "topology"}, failed(), "not connected yet")
+	assert.Equal(t, []string{"amqp", "topology", "consumers"}, failed(), "not connected yet")
+	w.consuming.Store(true)
+	assert.Equal(t, []string{"amqp", "topology"}, failed())
+	w.consuming.Store(false)
 	require.NoError(t, taskLog.Close())
-	assert.Equal(t, []string{"sqlite", "amqp", "topology"}, failed(), "task log closed")
+	assert.Equal(t, []string{"sqlite", "amqp", "topology", "consumers"}, failed(), "task log closed")
 }
 
 func TestServeHTTP(t *testing.T) {

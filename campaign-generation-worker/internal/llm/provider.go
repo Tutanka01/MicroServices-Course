@@ -1,8 +1,8 @@
 // Package llm generates the text assets: the provider interface and its
-// implementations (simulator; OpenAI later), the prompt, the output checks, the
-// repair policy and the Markdown rendering.
+// implementations (simulator; OpenAI later), the circuit breaker around them,
+// the prompt, the output checks, the repair policy and the Markdown rendering.
 //
-// It imports only the domain package.
+// Of the internal packages, it imports only domain.
 package llm
 
 import (

@@ -94,6 +94,48 @@
           "sizeBytes": {
             "type": "integer",
             "minimum": 1
+          },
+          "generation": {
+            "type": "object",
+            "description": "Optional (schema 1.x): how a text asset was generated. Never a prompt, a brief field or generated text. Absent for the PACKAGE asset.",
+            "properties": {
+              "provider": {
+                "enum": [
+                  "openai",
+                  "simulated"
+                ]
+              },
+              "model": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+              },
+              "promptTemplateVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "inputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "llmCalls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2
+              }
+            },
+            "required": [
+              "provider",
+              "model",
+              "promptTemplateVersion",
+              "inputTokens",
+              "outputTokens",
+              "llmCalls"
+            ],
+            "additionalProperties": true
           }
         },
         "required": [

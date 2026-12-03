@@ -57,3 +57,35 @@ type StoredFile struct {
 type Files interface {
 	Upload(ctx context.Context, u Upload) (StoredFile, error)
 }
+
+// FileOwner is what a downloaded file must belong to: its company, and its
+// campaign and task labels when they are set.
+type FileOwner struct {
+	CompanyID  string
+	CampaignID string
+	TaskID     string
+}
+
+// FileContent is a file being downloaded.
+type FileContent struct {
+	// Body streams the file; Close must be called.
+	Body        io.ReadCloser
+	ContentType string
+	// Size is the Content-Length, -1 when unknown.
+	Size int64
+	// SHA256 is the hex SHA-256 computed by file-service at upload, "" when absent.
+	SHA256 string
+}
+
+// FileSource reads files from file-service (implemented by the HTTP client).
+//
+// Download starts the download of fileID, which must belong to owner, and of
+// at most limit bytes. Errors are *domain.TaskError: INPUT_NOT_FOUND (unknown
+// file, file of another company, not stored yet), TENANT_MISMATCH (campaign or
+// task label of another owner), INPUT_TOO_LARGE (announced size over limit),
+// DEPENDENCY_UNAVAILABLE (timeout, 5xx). Reads of Body fail with
+// INPUT_TOO_LARGE past limit and DEPENDENCY_UNAVAILABLE when the transfer
+// breaks. A cancelled ctx gives an error wrapping context.Canceled.
+type FileSource interface {
+	Download(ctx context.Context, fileID string, owner FileOwner, limit int64) (FileContent, error)
+}

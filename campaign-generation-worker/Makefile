@@ -12,7 +12,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@latest
 IMAGE       ?= generation-worker:dev
 DEV_COMPOSE := docker compose -f docker-compose.dev.yml
 
-.PHONY: help build run test test-integration docker-build dev-up dev-workers dev-down fmt fmt-check vet lint secrets vuln check clean
+.PHONY: help build run test test-integration docker-build dev-up dev-workers dev-down stubs fmt fmt-check vet lint secrets vuln check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -36,11 +36,14 @@ docker-build: ## Build the container image (IMAGE=generation-worker:dev)
 dev-up: ## Start the dev stack (RabbitMQ with the shared definitions)
 	$(DEV_COMPOSE) up -d --wait
 
-dev-workers: ## Start RabbitMQ + 3 worker containers (needs GW_AMQP_PASSWORD, see README)
+dev-workers: ## Start RabbitMQ + dev stubs + 3 worker containers (needs GW_AMQP_PASSWORD, see README)
 	GW_VERSION=$(VERSION) GW_COMMIT=$(COMMIT) $(DEV_COMPOSE) --profile worker up -d --build --wait --scale generation-worker=3
 
 dev-down: ## Stop the dev stack (workers included) and remove its containers
 	$(DEV_COMPOSE) --profile worker down
+
+stubs: ## Run the dev stubs of best-practices, auth-company and file-service on 127.0.0.1:8090
+	go run ./cmd/devstubs -addr 127.0.0.1:8090
 
 fmt: ## Format the code
 	gofmt -w .

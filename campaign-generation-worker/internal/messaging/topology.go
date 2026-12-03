@@ -20,14 +20,19 @@ type Topology struct {
 // Exchange is an exchange the worker publishes to.
 type Exchange struct {
 	Name string
-	Kind string // "headers", "direct"…
+	Kind string // "headers", "fanout"…
 }
 
 // WorkerTopology is what the generation worker uses: it consumes the task
-// queues, publishes results, and publishes retry copies.
+// queues, publishes results, and publishes retry copies. The kinds are those of
+// the shared definitions. A passive declare only checks that the name exists
+// (AMQP 0-9-1 ignores the other fields), so the kind documents what we expect.
 var WorkerTopology = Topology{
-	Queues:    []string{QueueGeneration, QueuePackage, QueueResults},
-	Exchanges: []Exchange{{Name: ExchangeRetry, Kind: amqp.ExchangeHeaders}},
+	Queues: []string{QueueGeneration, QueuePackage, QueueResults},
+	Exchanges: []Exchange{
+		{Name: ExchangeRetry, Kind: amqp.ExchangeHeaders},
+		{Name: ExchangeResults, Kind: amqp.ExchangeFanout},
+	},
 }
 
 // CheckTopology checks with passive declares that every queue and exchange of
@@ -69,13 +74,22 @@ type TopologyWatch struct {
 // OK reports whether the last check found the whole topology.
 func (w *TopologyWatch) OK() bool { return w.ok.Load() }
 
+// Reset forgets the last check (connection lost): OK is false until the next
+// WaitReady succeeds.
+func (w *TopologyWatch) Reset() { w.ok.Store(false) }
+
 // WaitReady checks the topology, with backoff from minDelay to maxDelay
-// between checks, until it is complete or ctx is done. Each failure is logged.
+// between checks, until it is complete, ctx is done, or conn is closed (an
+// error wrapping amqp.ErrClosed). Each failure is logged.
 func (w *TopologyWatch) WaitReady(ctx context.Context, conn *amqp.Connection, t Topology,
 	minDelay, maxDelay time.Duration, logger *slog.Logger,
 ) error {
 	delay := minDelay
 	for {
+		if conn.IsClosed() {
+			w.ok.Store(false)
+			return fmt.Errorf("check topology: %w", amqp.ErrClosed)
+		}
 		err := CheckTopology(conn, t)
 		w.ok.Store(err == nil)
 		if err == nil {

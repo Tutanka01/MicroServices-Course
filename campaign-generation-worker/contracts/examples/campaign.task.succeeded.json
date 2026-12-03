@@ -16,7 +16,15 @@
       "fileId": "file_900",
       "kind": "POST",
       "contentType": "text/markdown",
-      "sizeBytes": 1834
+      "sizeBytes": 1834,
+      "generation": {
+        "provider": "openai",
+        "model": "gpt-4o-mini-2024-07-18",
+        "promptTemplateVersion": "1",
+        "inputTokens": 1250,
+        "outputTokens": 310,
+        "llmCalls": 1
+      }
     }
   ],
   "error": null

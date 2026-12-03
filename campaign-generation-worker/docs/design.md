@@ -43,8 +43,11 @@ All generated text is in **English**, whatever the language of the brief.
 |---|---|---|
 | in | `campaign.generation` | `campaign.generation.requested`: one text asset to generate |
 | in | `campaign.package` | `campaign.package.requested`: assemble the package of a job |
-| out | `campaign.results` | `campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed` |
+| out | `campaign.results` (fanout exchange, bound to the queue of the same name) | `campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed` |
 | out | `campaign.retry` (exchange) | Copy of a task to retry later (see §5) |
+
+The worker may not write to the default exchange: it publishes its results to the `campaign.results` exchange. The
+fanout exchange ignores the routing key; the worker still sends `campaign.results`, so the logs stay readable.
 
 Every message carries the same envelope:
 
@@ -106,11 +109,39 @@ The JSON Schemas and examples live in `contracts/` (see `contracts/README.md`); 
 
 | Service | Call | Why |
 |---|---|---|
-| best-practices | `GET /api/v1/guidelines/{channel}?version={v}` | Rules and format limits of the channel |
-| auth-company | `GET /internal/v1/companies/{companyId}/profile?version={v}` **(pending)** | Brand profile (name, mission, tone…) |
-| file-service | `POST /internal/v1/files` **(pending)** | Store an asset or a package |
-| file-service | `GET /internal/v1/files/{fileId}/content?companyId=…` **(pending)** | Read assets when packaging |
+| best-practices | `GET /internal/v1/guidelines/{channel}?version={v}` | Rules and format limits of the channel |
+| auth-company | `GET /internal/v1/companies/{companyId}/profile?version={v}` | Brand profile (name, mission, vision…) |
+| file-service | `POST /internal/v1/files?companyId=…&kind=asset\|package&campaignId=…&taskId=…&run=…&filename=…` (raw body) | Store an asset or a package |
+| file-service | `GET /internal/v1/files/{fileId}/content?companyId=…` | Read assets when packaging |
 | OpenAI | Chat Completions API (HTTPS) | Generate the text |
+
+- best-practices and auth-company are called on internal routes: no user JWT, not routed by the gateway.
+- **best-practices** answers `channel`, `version`, `active`, `rules` (list of strings) and `formatSpecifications`,
+  keyed by asset kind (`POST`, `HASHTAGS`…). Each kind has optional integers `maxChars`, `minWords`, `maxWords`,
+  `minHashtags`, `maxHashtags`; a missing field means no limit. An old version answers `200` with `"active": false`;
+  an unknown version answers `404`.
+- **auth-company** answers `companyId`, `version`, `current`, `name`, `logoFileId`, `colours[]`, `mission`,
+  `vision`, `background` and `updatedAt`. An old version answers `200` with `"current": false`; an unknown version or
+  company answers `404 RESOURCE_NOT_FOUND`. There is no `tone` and no `values`: the worker leaves them empty.
+- **file-service** (contract: `file-service/docs/openapi.yaml`): the upload sends the raw body with `Content-Type`,
+  `Content-Length` and `X-Content-SHA256`. It is idempotent on `(companyId, taskId, run, kind)`: `201` for a new file,
+  `200` with the file stored first for a replay, `409` while the same key is being uploaded elsewhere (retried). The
+  answer echoes `companyId`. A download answers `404` for a file of another company and carries `X-Company-Id`,
+  `X-Campaign-Id` and `X-Task-Id`, which the worker compares with the task.
+
+The clients (`internal/client`) never follow redirects, never use a proxy, never send `X-Forwarded-*` (the internal
+routes answer `404` to them), send `X-Correlation-ID`, and cap every answer (JSON 1 MiB, asset 100 MiB, package
+200 MiB). They check what they get back:
+
+| Answer | Error code |
+|---|---|
+| `404` (unknown version, company or file) | `INPUT_NOT_FOUND` |
+| Timeout, connection error, `408`, `429`, `5xx`, upload `409`, unusable answer | `DEPENDENCY_UNAVAILABLE` (retried) |
+| `413`, or an answer over its limit | `INPUT_TOO_LARGE` |
+| Profile, stored file or downloaded file of another company (or campaign, task) | `TENANT_MISMATCH` |
+| Guideline of another channel or version | `GUIDELINE_VERSION_MISMATCH` |
+| Brand profile of another version | `INPUT_NOT_FOUND` |
+| Other `3xx` / `4xx` | `INTERNAL_ERROR` (not retried) |
 
 Timeouts: connect 2 s, response 5 s, file streams 20 s, LLM 180 s.
 
@@ -146,22 +177,43 @@ sequenceDiagram
 6. Check the guideline limits (length, number of hashtags…).
    - If a limit is broken, make **one** repair call.
    - If it is still wrong, the task fails.
-7. Render the Markdown, store it through file-service, and publish `task.succeeded`.
+7. Render the Markdown, store it through file-service, and publish `task.succeeded`. The asset carries a `generation`
+   object (provider, model, prompt template version, tokens, LLM calls), never a prompt or text.
+
+With OpenAI (Chat Completions, strict Structured Outputs, `store=false`, no SDK retries): a refusal or
+`finish_reason=content_filter` is `AI_CONTENT_REFUSED`; `finish_reason=length` or an invalid JSON answer gets the
+repair call; `429` is `AI_PROVIDER_RATE_LIMITED` except `insufficient_quota` (`AI_PROVIDER_REJECTED`); other `4xx`
+are `AI_PROVIDER_REJECTED`; `408`, `409`, `5xx` and connection errors are `AI_PROVIDER_UNAVAILABLE`.
 
 ### 4.2 Packaging
 
 1. Read the list of assets of the job from the task. It covers text and media, succeeded or failed.
-2. Download each delivered file and write it into a ZIP. The ZIP is built in a temp file, not in memory.
-3. Name each entry only from the channel and the asset kind (`linkedin/post.md`, `tiktok/video.mp4`).
-4. Add `manifest.json`:
-   - campaign, job and versions,
-   - `delivered[]`,
-   - `missing[]` with the reason of each failure.
-5. Store the ZIP through file-service and publish `task.succeeded`.
+2. Download each delivered file and write it into a ZIP. The ZIP is built in a temp file in `/tmp`, not in memory,
+   and deleted at the end of the attempt.
+3. Name each entry only from the channel, the asset kind and the content type (`linkedin/post.md`,
+   `tiktok/video.mp4`). Allowed types: `text/markdown`, `image/png`, `image/jpeg`, `image/webp`, `video/mp4`.
+   Text is deflated, media are stored as they are.
+4. Add `manifest.json` (the last entry):
+   - campaign (id, name), job, `generatedAt`, `brandProfileVersion`,
+   - `status`: `SUCCEEDED`, `PARTIALLY_SUCCEEDED` or `FAILED` (informative; the campaign-manager decides the job status),
+   - `delivered[]`: path, channel, asset kind, task, guideline version, content type, size,
+   - `missing[]`: channel, asset kind, task, guideline version and the reason (`error {code, message}`, message cut
+     at 500 characters).
+5. Store the ZIP through file-service (`kind=package`, `application/zip`) and publish `task.succeeded` with the
+   `PACKAGE` asset.
 
 Special cases:
 - If every asset failed, the ZIP still contains the manifest (BR10).
-- If a delivered file cannot be found, it is moved to `missing[]`. The package does not fail.
+- A delivered asset is moved to `missing[]` and the package does not fail when its file is gone (`404`,
+  `INPUT_NOT_FOUND`), carries another campaign or task label (`TENANT_MISMATCH`), is announced over 100 MiB
+  (`INPUT_TOO_LARGE`), has a content type outside the list (`UNSUPPORTED_ASSET_KIND`) or is served with another
+  content type than the task declares (`INVALID_MESSAGE`).
+- Any other download problem fails the attempt (retried): file-service down, or bytes that do not match
+  `X-Content-SHA256`.
+- Job membership: file-service does not know jobs, so each file must carry the task's `campaignId` and its own asset
+  `taskId` (ownership headers). An asset that names the package task itself, or two assets with the same `fileId`,
+  make the task invalid.
+- Limits: 50 assets, 100 MiB per asset, 200 MiB per ZIP.
 
 ## 5. Reliability
 
@@ -179,7 +231,16 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 | Success | publish `task.succeeded`, ack |
 | Temporary error, attempt < 4 | republish a copy with `attempt + 1` to the retry exchange, ack |
 | Permanent error, or attempt 4 | publish `task.failed`, reject → dead-letter queue |
-| Worker stopping | do not ack: the task is redelivered to another replica |
+| Worker stopping | the task gets a grace period (30 s) to finish; after it, nack with requeue: the task is redelivered to another replica, never reported as failed |
+
+If the broker does not confirm a publish (nack, timeout, unroutable message, full retry queue), the worker tries
+again with backoff for up to 30 s. If it still fails, the task goes back to its queue (`nack` with requeue) and is
+never acknowledged without a confirmed outcome. Thanks to the task log, the redelivery publishes the recorded result
+or retry copy again without running the task a second time.
+
+If the RabbitMQ connection is lost, the worker stays up: it reports itself not ready and connects again with a
+backoff (1 s to 30 s). A task in progress finishes; its result is published on the new connection, and the task
+log replays it when RabbitMQ redelivers the unacknowledged message.
 
 ### 5.2 Retries
 
@@ -193,8 +254,15 @@ If the worker crashes at any point, RabbitMQ redelivers the task, and the task l
 ### 5.3 Circuit breaker
 
 - After **5 consecutive** LLM failures, the worker stops calling the provider for **30 s**, then lets one test call through.
-- While the breaker is open, tasks are postponed. A postponement **does not use an attempt**. Each task can be postponed at most 3 times.
-- Only provider failures count towards opening it. Invalid input and refusals by the model do not.
+  If it succeeds the breaker closes; if it fails the breaker opens again. Each replica has its own breaker.
+- Only provider failures count towards opening it: timeouts, HTTP 429 and 5xx (`AI_PROVIDER_TIMEOUT`,
+  `AI_PROVIDER_RATE_LIMITED`, `AI_PROVIDER_UNAVAILABLE`). Answers that show the provider works (a rejected request, a
+  refusal, an output that breaks the format) and cancellations neither open nor close it.
+- While the breaker is open, tasks are postponed: a copy with the **same attempt** goes to the 60 s retry queue. A
+  postponement **does not use an attempt**. Each task run can be postponed at most 3 times (AMQP header `deferrals`,
+  kept by the retry queues); after that, `CIRCUIT_OPEN` uses attempts like any temporary error.
+- A postponed delivery has an outcome: it does not count towards the poison-message limit (3 deliveries of the same
+  attempt without an outcome).
 
 ### 5.4 Idempotency
 
@@ -271,7 +339,7 @@ The demo LLM timeout has a floor of 6 s, so that a normal 3 s call never times o
 - **Data sent to OpenAI**:
   - Sent: brand profile text, guideline rules and the analysis fields.
   - Never sent: IDs, user data or the raw brief.
-  - Requests are sent with `store=false`.
+  - Requests are sent with `store=false`, to the fixed endpoint `https://api.openai.com/v1`.
 - **Container**: non-root, no published port, internal networks only, plus outbound access for the LLM.
 - **Accepted risk (MVP)**: internal calls are not authenticated. The internal Docker network and the tenant checks above mitigate it.
 

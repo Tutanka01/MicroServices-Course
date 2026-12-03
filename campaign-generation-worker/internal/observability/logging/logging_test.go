@@ -108,6 +108,12 @@ func TestContextLogger(t *testing.T) {
 	}
 }
 
+func TestCorrelationID(t *testing.T) {
+	assert.Empty(t, logging.CorrelationID(context.Background()))
+	ctx := logging.WithCorrelationID(context.Background(), "c0a8-41f2-job_789")
+	assert.Equal(t, "c0a8-41f2-job_789", logging.CorrelationID(ctx))
+}
+
 func TestFromContextFallsBackToDefault(t *testing.T) {
 	assert.Same(t, slog.Default(), logging.FromContext(context.Background()))
 }

@@ -26,6 +26,8 @@ type Generator struct {
 // Generation is a valid output and how it was obtained.
 type Generation struct {
 	Output Output
+	// Provider is the name of the provider (Provider.Name).
+	Provider string
 	// Model is the model of the last call.
 	Model string
 	// Usage sums the tokens of every call.
@@ -43,7 +45,7 @@ type Generation struct {
 // problems. If the repaired output is still wrong, the error is
 // OUTPUT_CONSTRAINT_VIOLATION. Provider errors are returned as they are.
 func (g Generator) Generate(ctx context.Context, req Request) (Generation, error) {
-	var gen Generation
+	gen := Generation{Provider: g.Provider.Name()}
 
 	first, err := g.call(ctx, req, &gen)
 	var problems []string

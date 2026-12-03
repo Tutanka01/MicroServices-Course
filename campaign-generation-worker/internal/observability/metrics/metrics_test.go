@@ -74,6 +74,9 @@ func TestAMQPConnectedFollowsTheConnection(t *testing.T) {
 	m := metrics.New(metrics.Build{}, connected.Load)
 
 	assert.Contains(t, scrape(t, m), "gw_amqp_connected 0")
+	assert.Contains(t, scrape(t, m), "gw_amqp_reconnects_total 0")
+	m.AMQPReconnected()
+	assert.Contains(t, scrape(t, m), "gw_amqp_reconnects_total 1")
 	connected.Store(true)
 	assert.Contains(t, scrape(t, m), "gw_amqp_connected 1")
 	connected.Store(false)
@@ -123,4 +126,103 @@ func TestOwnRegistry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.True(t, strings.HasPrefix(scrape(t, a), "# HELP"))
+}
+
+func TestHTTPClientMetrics(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	m.HTTPRequestDone("file-service", 201, 30*time.Millisecond)
+	m.HTTPRequestDone("file-service", 200, 30*time.Millisecond)
+	m.HTTPRequestDone("auth-company", 404, time.Millisecond)
+	m.HTTPRequestDone("best-practices", 503, time.Millisecond)
+	m.HTTPRequestDone("best-practices", 0, 5*time.Second) // no answer
+
+	body := scrape(t, m)
+	for _, want := range []string{
+		`gw_http_client_requests_total{code_class="2xx",dependency="file-service"} 2`,
+		`gw_http_client_requests_total{code_class="4xx",dependency="auth-company"} 1`,
+		`gw_http_client_requests_total{code_class="5xx",dependency="best-practices"} 1`,
+		`gw_http_client_requests_total{code_class="error",dependency="best-practices"} 1`,
+		`gw_http_client_duration_seconds_bucket{dependency="file-service",le="0.05"} 2`,
+		`gw_http_client_duration_seconds_count{dependency="best-practices"} 2`,
+	} {
+		assert.Contains(t, body, want)
+	}
+}
+
+func TestAttemptsAndPublishFailures(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), `gw_publish_failures_total{kind="retry"} 0`, "exported from the start")
+
+	m.TaskEnded(domain.TaskTypeText, 1)
+	m.TaskEnded(domain.TaskTypeText, 4)
+	m.PublishFailed("result")
+	m.PublishFailed("result")
+	m.PublishFailed("started")
+	m.PublishFailed("attacker-chosen-value")
+
+	body := scrape(t, m)
+	for _, want := range []string{
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="1"} 1`,
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="3"} 1`,
+		`gw_task_attempts_bucket{task_type="TEXT_GENERATION",le="4"} 2`,
+		`gw_task_attempts_count{task_type="PACKAGING"} 0`,
+		`gw_publish_failures_total{kind="result"} 2`,
+		`gw_publish_failures_total{kind="started"} 1`,
+		`gw_publish_failures_total{kind="retry"} 0`,
+		`gw_publish_failures_total{kind="other"} 1`,
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "attacker-chosen-value")
+}
+
+func TestCircuitBreakerMetrics(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	body := scrape(t, m)
+	assert.Contains(t, body, "gw_circuit_breaker_state 0", "closed until a breaker is watched")
+	assert.Contains(t, body, `gw_circuit_breaker_transitions_total{to="open"} 0`)
+
+	var state atomic.Int64
+	m.WatchBreaker(func() float64 { return float64(state.Load()) })
+	state.Store(1)
+	m.BreakerStateChanged("open")
+	m.BreakerStateChanged("open")
+	m.BreakerStateChanged("half-open")
+	m.BreakerStateChanged("attacker-chosen-value")
+
+	body = scrape(t, m)
+	for _, want := range []string{
+		"gw_circuit_breaker_state 1",
+		`gw_circuit_breaker_transitions_total{to="open"} 2`,
+		`gw_circuit_breaker_transitions_total{to="half-open"} 1`,
+		`gw_circuit_breaker_transitions_total{to="closed"} 0`,
+		`gw_circuit_breaker_transitions_total{to="other"} 1`,
+	} {
+		assert.Contains(t, body, want)
+	}
+	state.Store(2)
+	assert.Contains(t, scrape(t, m), "gw_circuit_breaker_state 2", "read at each scrape")
+}
+
+func TestPackageSize(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), "gw_package_size_bytes_count 0")
+	m.PackageStored(5000)
+	body := scrape(t, m)
+	assert.Contains(t, body, "gw_package_size_bytes_count 1")
+	assert.Contains(t, body, `gw_package_size_bytes_bucket{le="4096"} 0`)
+	assert.Contains(t, body, `gw_package_size_bytes_bucket{le="16384"} 1`)
+	assert.InDelta(t, 256<<20, metrics.PackageSizeBuckets[len(metrics.PackageSizeBuckets)-1], 0, "above the 200 MiB limit")
+}
+
+func TestQueueWait(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), `gw_task_queue_wait_seconds_count{task_type="PACKAGING"} 0`, "exported from the start")
+	m.TaskWaited(domain.TaskTypeText, 2*time.Second)
+	m.TaskWaited("BOGUS", time.Second)
+	body := scrape(t, m)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_bucket{task_type="TEXT_GENERATION",le="1"} 0`)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_bucket{task_type="TEXT_GENERATION",le="5"} 1`)
+	assert.Contains(t, body, `gw_task_queue_wait_seconds_count{task_type="unknown"} 1`)
+	assert.Equal(t, []float64{0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600, 1800}, metrics.QueueWaitBuckets)
 }
