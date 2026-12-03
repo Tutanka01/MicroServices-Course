@@ -71,6 +71,7 @@ func (a *api) routes(mux *http.ServeMux) {
 
 	// Public routes: the only ones Traefik routes (PathPrefix(/api/v1/files)).
 	mux.HandleFunc("GET /api/v1/files/{fileId}/download", a.downloadFile)
+	mux.HandleFunc("POST /api/v1/files/logos", a.uploadLogo)
 }
 
 // withMiddlewares wraps h, outermost first: correlation ID (needed by the

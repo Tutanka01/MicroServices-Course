@@ -115,3 +115,20 @@ func parseRun(s string) (int, error) {
 	}
 	return run, nil
 }
+
+// uploadLogo handles POST /api/v1/files/logos (D11): the browser sends the
+// image as the raw body with the user JWT. The company and the uploader come
+// from the token only; a logo has no label and is never deduplicated.
+func (a *api) uploadLogo(w http.ResponseWriter, r *http.Request) {
+	user, err := a.marketingUser(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.upload(w, r, files.UploadInput{
+		CompanyID:  user.CompanyID,
+		Kind:       domain.KindLogo,
+		Filename:   r.URL.Query().Get("filename"),
+		UploadedBy: user.UserID,
+	})
+}
