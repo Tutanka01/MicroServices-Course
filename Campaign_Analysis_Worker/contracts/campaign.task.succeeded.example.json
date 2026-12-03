@@ -1,0 +1,38 @@
+{
+  "messageId": "msg_01J9A2Z9Y8X7W6V5U4T3S2R1Q0",
+  "messageType": "campaign.task.succeeded",
+  "schemaVersion": "1.1",
+  "jobId": "job_01J9A100000000000000000001",
+  "taskId": "tsk_01J9A100000000000000000002",
+  "campaignId": "cmp_01J9A000000000000000000001",
+  "companyId": "org_01J99000000000000000000001",
+  "taskType": "BRIEF_ANALYSIS",
+  "run": 1,
+  "attempt": 1,
+  "correlationId": "corr:cmp_01J9A000000000000000000001:job_01J9A100000000000000000001",
+  "occurredAt": "2026-12-03T10:30:15.420Z",
+  "output": {
+    "summary": {
+      "sourceLanguage": "en",
+      "summary": "Launch campaign for the EcoBottle Pro reusable smart water bottle targeting urban commuters and gym-goers.",
+      "objectives": [
+        "Drive 5,000 pre-orders during launch month",
+        "Build brand awareness around zero-waste hydration"
+      ],
+      "targetAudience": "Eco-conscious urban professionals aged 25-40",
+      "keyMessages": [
+        "Keeps water cold for 36 hours with zero single-use plastic",
+        "Built-in hydration reminders synced with your phone",
+        "100% recycled stainless steel body"
+      ],
+      "productFacts": [
+        "750 ml capacity, 320 g weight",
+        "USB-C rechargeable cap with 14-day battery life",
+        "Retail price: 49 EUR"
+      ],
+      "tone": "Energetic, authentic, and sustainability-focused",
+      "callToAction": "Pre-order now and get 15% off with code HYDRATE15"
+    }
+  },
+  "error": null
+}
