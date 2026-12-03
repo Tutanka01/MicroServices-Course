@@ -39,3 +39,35 @@ class RegisterResponse(BaseModel):
     email: str
     fullName: str
     role: str
+
+
+
+
+class LoginRequest(BaseModel):
+    """Body of POST /api/v1/auth/login (architecture document, Table 7)."""
+
+    email: Email
+    password: Annotated[str, Field(min_length=1, max_length=64)]
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_in_bcrypt(cls, password: str) -> str:
+        if len(password.encode("utf-8")) > 72:
+            raise ValueError("Password is too long.")
+        return password
+
+
+class LoginResponse(BaseModel):
+    """The access token the frontend sends as 'Authorization: Bearer <accessToken>'."""
+
+    accessToken: str
+    tokenType: str = "Bearer"
+    expiresIn: int  # seconds
+
+
+class PublicKeyResponse(BaseModel):
+    """The public key the other services use to check the tokens."""
+
+    kid: str
+    algorithm: str
+    publicKeyPem: str

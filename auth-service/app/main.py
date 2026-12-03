@@ -2,13 +2,21 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.config import load_settings
-from app.db import EmailAlreadyRegistered, create_company_with_user, init_db
+from app.db import EmailAlreadyRegistered, create_company_with_user, find_user_by_email, init_db
 from app.errors import ApiError, register_error_handlers
-from app.models import RegisterRequest, RegisterResponse
-from app.passwords import hash_password
+from app.models import LoginRequest, LoginResponse, PublicKeyResponse, RegisterRequest, RegisterResponse
+from app.passwords import hash_password, verify_password
+from app.tokens import (
+    ALGORITHM,
+    KEY_ID,
+    TOKEN_LIFETIME,
+    create_access_token,
+    load_private_key,
+    public_key_pem,
+)
 
 
 @asynccontextmanager
@@ -16,6 +24,10 @@ async def lifespan(app: FastAPI):
     """Runs once when the service starts (before yield) and when it stops (after yield)."""
     settings = load_settings()
     init_db(settings.database_path)
+    # Without its signing key the service cannot work: stop now with a clear message
+    app.state.private_key = load_private_key(settings.jwt_private_key_path)
+    # Used when the email does not exist, so that answer takes as long as a wrong password
+    app.state.dummy_hash = hash_password("not-a-real-password", settings.bcrypt_rounds)
     yield
 
 
@@ -51,4 +63,27 @@ def register(request: RegisterRequest) -> RegisterResponse:
         email=request.email,
         fullName=request.fullName,
         role="marketing_user",
+    )
+
+
+@app.post("/api/v1/auth/login", tags=["auth"])
+def login(body: LoginRequest, request: Request) -> LoginResponse:
+    """Check email and password, and return a signed access token (FR1)."""
+    settings = load_settings()
+    user = find_user_by_email(settings.database_path, body.email)
+    # Always run bcrypt, even for an unknown email, so the time does not reveal which emails exist
+    stored_hash = user["password_hash"] if user else request.app.state.dummy_hash
+    password_ok = verify_password(body.password, stored_hash)
+    if user is None or not password_ok:
+        # Same answer for "unknown email" and "wrong password"
+        raise ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+    token = create_access_token(request.app.state.private_key, user["id"], user["company_id"], user["role"])
+    return LoginResponse(accessToken=token, expiresIn=int(TOKEN_LIFETIME.total_seconds()))
+
+
+@app.get("/internal/v1/auth/public-key", tags=["internal"])
+def get_public_key(request: Request) -> PublicKeyResponse:
+    """getPublicKey() of IAuth: the key that checks the tokens (it is not secret)."""
+    return PublicKeyResponse(
+        kid=KEY_ID, algorithm=ALGORITHM, publicKeyPem=public_key_pem(request.app.state.private_key)
     )

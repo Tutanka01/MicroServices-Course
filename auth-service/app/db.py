@@ -120,3 +120,17 @@ def create_company_with_user(
     finally:
         connection.close()
     return {"userId": user_id, "companyId": company_id}
+
+
+
+def find_user_by_email(database_path: str, email: str) -> dict | None:
+    """Return the user with this email (any capitalisation), or None."""
+    connection = connect(database_path)
+    try:
+        row = connection.execute(
+            "SELECT id, company_id, email, password_hash, role FROM users WHERE email = ?",
+            (email,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return dict(row) if row else None
