@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightful.local/schemas/media-task.schema.json",
+  "title": "Brightful media task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "attempt",
+    "correlationId",
+    "run",
+    "channel",
+    "assetKind",
+    "input"
+  ],
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "messageType": {
+      "const": "campaign.media.task"
+    },
+    "schemaVersion": {
+      "type": "string"
+    },
+    "jobId": {
+      "type": "string"
+    },
+    "taskId": {
+      "type": "string"
+    },
+    "campaignId": {
+      "type": "string"
+    },
+    "companyId": {
+      "type": "string"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "run": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        }
+      ]
+    },
+    "channel": {
+      "enum": [
+        "LINKEDIN",
+        "INSTAGRAM",
+        "TIKTOK",
+        "WEB"
+      ]
+    },
+    "assetKind": {
+      "const": "IMAGE"
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "const": "png"
+        },
+        "analysis": {
+          "type": "object"
+        },
+        "brandProfileVersion": {
+          "type": "string"
+        },
+        "guidelineVersion": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
