@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/auth"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/domain"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/files"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/storage"
@@ -28,6 +33,46 @@ const (
 
 // testPendingTimeout is the FS_PENDING_TIMEOUT of the test service.
 const testPendingTimeout = 15 * time.Minute
+
+// Token settings of the test service.
+const (
+	testLinkSecret = "test-download-token-secret-0123456789" // gitleaks:allow
+	testLinkTTL    = 15 * time.Minute
+	userA          = "3f1c2a9e-7b4d-4e2a-9c1f-5d8e6b7a1c20" // marketing user of companyA
+	userB          = "5d8e6b7a-1c20-4e2a-9c1f-3f1c2a9e7b4d" // marketing user of companyB
+)
+
+// testAuthKey is the key pair of the fake auth service, generated once per
+// test run and never written anywhere.
+var testAuthKey = sync.OnceValue(func() *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
+
+// userJWT signs a user token as the auth service does, valid at the time of
+// the test clock. mutate, if given, changes its claims.
+func (a *testAPI) userJWT(t *testing.T, userID, companyID, role string, mutate ...func(jwt.MapClaims)) string {
+	t.Helper()
+	now := a.clock.Now()
+	claims := jwt.MapClaims{
+		"userId": userID, "companyId": companyID, "role": role,
+		"iss": auth.UserIssuer, "aud": auth.UserAudience,
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(44 * time.Minute).Unix(),
+	}
+	for _, m := range mutate {
+		m(claims)
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	tok.Header["kid"] = auth.UserKeyID
+	signed, err := tok.SignedString(testAuthKey())
+	if err != nil {
+		t.Fatalf("sign user JWT: %v", err)
+	}
+	return signed
+}
 
 // Sample contents, each matching its content type.
 var (
@@ -89,7 +134,15 @@ func newTestAPI(t *testing.T, mutate ...func(*Options)) *testAPI {
 	if err != nil {
 		t.Fatalf("files.New: %v", err)
 	}
-	opts := Options{Logger: newTestLogger(api.logs), Files: service}
+	users, err := auth.NewUserVerifier(&testAuthKey().PublicKey, api.clock.Now)
+	if err != nil {
+		t.Fatalf("auth.NewUserVerifier: %v", err)
+	}
+	links, err := auth.NewLinkTokens([]byte(testLinkSecret), testLinkTTL, api.clock.Now)
+	if err != nil {
+		t.Fatalf("auth.NewLinkTokens: %v", err)
+	}
+	opts := Options{Logger: newTestLogger(api.logs), Files: service, Users: users, Links: links}
 	for _, m := range mutate {
 		m(&opts)
 	}

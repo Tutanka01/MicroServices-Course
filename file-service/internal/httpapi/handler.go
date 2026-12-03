@@ -45,6 +45,11 @@ func NewHandler(opts Options) http.Handler {
 	if opts.UploadTimeout <= 0 {
 		opts.UploadTimeout = config.UploadDeadline
 	}
+	if opts.Files != nil && (opts.Users == nil || opts.Links == nil) {
+		// A wiring mistake, not a runtime condition: the public routes would
+		// have nothing to check their tokens with.
+		panic("httpapi: Options.Users and Options.Links are required with Options.Files")
+	}
 	a := &api{opts: opts}
 	mux := http.NewServeMux()
 	a.routes(mux)
@@ -62,6 +67,10 @@ func (a *api) routes(mux *http.ServeMux) {
 	mux.Handle("POST /internal/v1/files", a.internalOnly(a.storeFile))
 	mux.Handle("GET /internal/v1/files/{fileId}", a.internalOnly(a.fileReference))
 	mux.Handle("GET /internal/v1/files/{fileId}/content", a.internalOnly(a.fileContent)) // GET also matches HEAD
+	mux.Handle("POST /internal/v1/files/{fileId}/download-links", a.internalOnly(a.createDownloadLink))
+
+	// Public routes: the only ones Traefik routes (PathPrefix(/api/v1/files)).
+	mux.HandleFunc("GET /api/v1/files/{fileId}/download", a.downloadFile)
 }
 
 // withMiddlewares wraps h, outermost first: correlation ID (needed by the
