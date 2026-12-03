@@ -71,8 +71,8 @@ The worker reads environment variables only. Every variable starts with `GW_`, e
 | `GW_AUTH_COMPANY_URL` | required | Base URL of auth-company |
 | `GW_FILE_SERVICE_URL` | required | Base URL of file-service |
 | `GW_HTTP_CONNECT_TIMEOUT` | `2s` | Internal HTTP calls: connection |
-| `GW_HTTP_RESPONSE_HEADER_TIMEOUT` | `5s` | Internal HTTP calls: wait for the response headers |
-| `GW_HTTP_TRANSFER_TIMEOUT` | `20s` | Upload or download of one file |
+| `GW_HTTP_RESPONSE_HEADER_TIMEOUT` | `5s` | Internal HTTP calls: wait for the response headers; also bounds a JSON call and the upload of a text asset end to end |
+| `GW_HTTP_TRANSFER_TIMEOUT` | `20s` | Upload of a package, download of one file |
 | `GW_LLM_PROVIDER` | `simulated` | `simulated` or `openai` |
 | `GW_LLM_TIMEOUT` | `180s` | One LLM call (scaled) |
 | `GW_LLM_TIMEOUT_MIN` | `6s` | Floor of the scaled LLM timeout (≥ 2 × the simulator's 3 s max latency) |
@@ -84,7 +84,7 @@ The worker reads environment variables only. Every variable starts with `GW_`, e
 | `GW_TEXT_TASK_DEADLINE_MIN` | `30s` | Floor of the scaled text deadline |
 | `GW_PACKAGE_TASK_DEADLINE` | `120s` | One packaging attempt (not scaled) |
 
-The scaled values are logged at startup under `config.effective`. At startup, the worker also checks that the text deadline is longer than 2 LLM calls (generation and repair) plus 3 internal HTTP calls.
+The scaled values are logged at startup under `config.effective`. At startup, the worker also checks that the text deadline is longer than 2 LLM calls (generation and repair) plus 3 internal HTTP calls (guideline, brand profile, upload of the text asset), each bounded by `GW_HTTP_RESPONSE_HEADER_TIMEOUT`.
 
 Logs are JSON on stdout. Every line has `timestamp` (UTC), `level`, `message`, `service`, `replica` and `version`. Secrets are never logged: the AMQP URL is masked, and the OpenAI key only shows up as `openaiKeySet`.
 

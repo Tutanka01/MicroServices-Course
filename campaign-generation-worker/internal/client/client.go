@@ -78,9 +78,10 @@ type Options struct {
 	// ConnectTimeout bounds the TCP connection.
 	ConnectTimeout time.Duration
 	// ResponseHeaderTimeout bounds the wait for the response headers, and a
-	// JSON call end to end.
+	// JSON call or the upload of a text asset end to end.
 	ResponseHeaderTimeout time.Duration
-	// TransferTimeout bounds the upload or the download of one file, end to end.
+	// TransferTimeout bounds the upload of a package or the download of one
+	// file, end to end.
 	TransferTimeout time.Duration
 	// Observer is told about every call. Nil means none.
 	Observer Observer
@@ -153,6 +154,10 @@ type request struct {
 	// retryable lists more statuses that mean "try again later"
 	// (DEPENDENCY_UNAVAILABLE), e.g. 409 for an upload in progress elsewhere.
 	retryable []int
+	// retryableCodes lists error codes of the answer (error.code of the shared
+	// error envelope) that make a 4xx mean "send again", e.g. CHECKSUM_MISMATCH:
+	// the body was damaged on the way.
+	retryableCodes []string
 	// notFound is the code of a 404 (default INPUT_NOT_FOUND).
 	notFound domain.Code
 }
@@ -224,13 +229,36 @@ func (b *base) send(ctx context.Context, r request) (*response, error) {
 		log.Debug("internal call")
 		return &response{Response: resp, cancel: cancel}, nil
 	}
-	// Drain a little so that the connection can be reused; never read the body.
-	_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+	// Drain a little so that the connection can be reused. The body is only
+	// read for its error code, and only when the call has retryable codes.
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 	cancel()
-	serr := statusError(r, resp)
+	var code string
+	if len(r.retryableCodes) > 0 {
+		code = errorCode(head)
+	}
+	serr := statusError(r, resp, code)
 	log.Warn("internal call failed", logging.Err(serr))
 	return nil, serr
+}
+
+// maxErrorBytes is how much of a refused answer is read.
+const maxErrorBytes = 4 << 10
+
+// errorCode returns error.code of the shared error envelope
+// ({"error": {"code": …, "message": …}, "correlationId": …}), "" when the body
+// is not one.
+func errorCode(body []byte) string {
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return ""
+	}
+	return envelope.Error.Code
 }
 
 func (b *base) observe(status int, d time.Duration) {
@@ -239,8 +267,9 @@ func (b *base) observe(status int, d time.Duration) {
 	}
 }
 
-// statusError maps a status that the call does not accept.
-func statusError(r request, resp *http.Response) *domain.TaskError {
+// statusError maps a status that the call does not accept. errorCode is the
+// error code of the answer ("" when it was not read).
+func statusError(r request, resp *http.Response, errorCode string) *domain.TaskError {
 	detail := fmt.Errorf("%s: status %d", r.route, resp.StatusCode)
 	switch s := resp.StatusCode; {
 	case s == http.StatusNotFound:
@@ -255,6 +284,9 @@ func statusError(r request, resp *http.Response) *domain.TaskError {
 		te := domain.NewError(domain.CodeDependencyUnavailable, detail)
 		te.RetryAfter = retryAfter(resp.Header.Get("Retry-After"))
 		return te
+	case s >= 400 && errorCode != "" && slices.Contains(r.retryableCodes, errorCode):
+		// The code is one of ours (r.retryableCodes): safe to keep in the detail.
+		return domain.NewError(domain.CodeDependencyUnavailable, fmt.Errorf("%s: status %d %s", r.route, s, errorCode))
 	default:
 		// 3xx (redirects are not followed) and other 4xx: the same request
 		// would get the same answer, so it is not retried.

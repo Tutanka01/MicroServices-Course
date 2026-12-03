@@ -92,7 +92,9 @@ type Services struct {
 type HTTPClient struct {
 	ConnectTimeout        time.Duration `env:"GW_HTTP_CONNECT_TIMEOUT" envDefault:"2s"`
 	ResponseHeaderTimeout time.Duration `env:"GW_HTTP_RESPONSE_HEADER_TIMEOUT" envDefault:"5s"`
-	// TransferTimeout bounds the upload or download of one file.
+	// TransferTimeout bounds the upload of a package and the download of one
+	// file. A text asset upload is bounded by ResponseHeaderTimeout instead
+	// (see MinTextTaskDeadline).
 	TransferTimeout time.Duration `env:"GW_HTTP_TRANSFER_TIMEOUT" envDefault:"20s"`
 }
 
@@ -226,6 +228,9 @@ func (c Config) Validate() error {
 	}
 
 	// Checked only when the inputs are sane, to avoid a cascade of derived errors.
+	// Every step of a text attempt has its own timeout (timing.go), so this
+	// bound holds by construction: the deadline never cuts a step that is still
+	// within its timeout.
 	if len(errs) == 0 {
 		if need := c.MinTextTaskDeadline(); c.TextTaskDeadline() <= need {
 			add("text task deadline (%s after scaling) must exceed %d LLM calls (%s each) + %d HTTP calls (%s each) = %s; "+

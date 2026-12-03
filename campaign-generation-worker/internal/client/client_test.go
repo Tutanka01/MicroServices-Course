@@ -107,13 +107,20 @@ func checkInternalRequest(t *testing.T, r *http.Request) {
 // secret and the given headers.
 func statusServer(t *testing.T, status int, header map[string]string) *httptest.Server {
 	t.Helper()
+	return errorServer(t, status, "X", header)
+}
+
+// errorServer answers every request with status and the shared error envelope
+// carrying code and a secret message.
+func errorServer(t *testing.T, status int, code string, header map[string]string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for k, v := range header {
 			w.Header().Set(k, v)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		_, _ = io.WriteString(w, `{"error":{"code":"X","message":"`+secretInBody+`"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"`+code+`","message":"`+secretInBody+`"},"correlationId":"`+correlationID+`"}`)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -202,6 +209,15 @@ func TestFailuresAreMapped(t *testing.T) {
 			name: "409 on upload: same key in progress elsewhere", baseURL: srvURL(http.StatusConflict, nil),
 			code: domain.CodeDependencyUnavailable, retryable: true, skip: []string{"guideline", "profile", "download"},
 		},
+		{
+			name: "400 CHECKSUM_MISMATCH on upload: body damaged on the way, sent again", baseURL: srvCodeURL(http.StatusBadRequest, "CHECKSUM_MISMATCH"),
+			code: domain.CodeDependencyUnavailable, retryable: true, skip: []string{"guideline", "profile", "download"},
+		},
+		{
+			name: "400 CHECKSUM_MISMATCH elsewhere is not retried", baseURL: srvCodeURL(http.StatusBadRequest, "CHECKSUM_MISMATCH"),
+			code: domain.CodeInternalError, skip: []string{"upload"},
+		},
+		{name: "400 VALIDATION_ERROR is not retried", baseURL: srvCodeURL(http.StatusBadRequest, "VALIDATION_ERROR"), code: domain.CodeInternalError},
 		{name: "timeout", baseURL: func(t *testing.T) string { return blockingServer(t).URL }, code: domain.CodeDependencyUnavailable, retryable: true},
 		{name: "connection refused", baseURL: closedURL, code: domain.CodeDependencyUnavailable, retryable: true},
 	}
@@ -226,6 +242,10 @@ func TestFailuresAreMapped(t *testing.T) {
 
 func srvURL(status int, header map[string]string) func(t *testing.T) string {
 	return func(t *testing.T) string { return statusServer(t, status, header).URL }
+}
+
+func srvCodeURL(status int, code string) func(t *testing.T) string {
+	return func(t *testing.T) string { return errorServer(t, status, code, nil).URL }
 }
 
 // A redirect is never followed: the target is not called.

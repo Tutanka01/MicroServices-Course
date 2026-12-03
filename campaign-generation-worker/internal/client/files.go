@@ -29,6 +29,11 @@ var maxBytesOfKind = map[string]int64{
 	FileKindPackage: MaxPackageBytes,
 }
 
+// fileServiceErrorChecksumMismatch is the file-service error code of a body
+// that does not match X-Content-SHA256 (400): the bytes were damaged on the
+// way, nothing was stored, and the same upload may be sent again.
+const fileServiceErrorChecksumMismatch = "CHECKSUM_MISMATCH"
+
 // FileService stores and reads files in file-service (contract:
 // file-service/docs/openapi.yaml). app adapts it to task.Files.
 type FileService struct{ b *base }
@@ -74,10 +79,16 @@ type StoredFile struct {
 	Replayed bool `json:"-"`
 }
 
-// Upload stores a file. The transfer is bounded by the transfer timeout.
+// Upload stores a file.
+//
+// The upload of an asset is bounded like a JSON call, by the response header
+// timeout: this worker only uploads text assets, a few KB each, and
+// config.MinTextTaskDeadline counts the upload as one such call. A package is
+// bounded by the transfer timeout (its task has its own, unscaled deadline).
 //
 // Errors are *domain.TaskError: DEPENDENCY_UNAVAILABLE (timeout, 5xx, 409
-// upload of the same key in progress elsewhere, unusable answer),
+// upload of the same key in progress elsewhere, 400 CHECKSUM_MISMATCH body
+// damaged on the way, unusable answer),
 // INPUT_TOO_LARGE (over the limit of the kind, or 413), TENANT_MISMATCH (the
 // answer names another company). A cancelled ctx gives an error wrapping
 // context.Canceled.
@@ -113,16 +124,17 @@ func (c *FileService) Upload(ctx context.Context, u Upload) (StoredFile, error) 
 		h.Set("X-Content-SHA256", u.SHA256)
 	}
 	resp, err := c.b.send(ctx, request{
-		method:    http.MethodPost,
-		route:     routeStoreFile,
-		segments:  []string{"internal", "v1", "files"},
-		query:     q,
-		header:    h,
-		body:      u.Body,
-		size:      u.Size,
-		transfer:  true,
-		ok:        []int{http.StatusCreated, http.StatusOK},
-		retryable: []int{http.StatusConflict},
+		method:         http.MethodPost,
+		route:          routeStoreFile,
+		segments:       []string{"internal", "v1", "files"},
+		query:          q,
+		header:         h,
+		body:           u.Body,
+		size:           u.Size,
+		transfer:       u.Kind == FileKindPackage,
+		ok:             []int{http.StatusCreated, http.StatusOK},
+		retryable:      []int{http.StatusConflict},
+		retryableCodes: []string{fileServiceErrorChecksumMismatch},
 		// The route exists: a 404 means the call was misrouted (X-Forwarded-*).
 		notFound: domain.CodeDependencyUnavailable,
 	})

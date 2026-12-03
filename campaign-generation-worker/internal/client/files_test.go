@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,6 +125,58 @@ func TestUploadAnswerChecks(t *testing.T) {
 			if tt.code == domain.CodeTenantMismatch {
 				assert.Contains(t, logs.String(), `"event":"tenant_mismatch"`)
 			}
+		})
+	}
+}
+
+// slowBody is an upload body that comes one byte every 20 ms, like a very
+// slow network: n bytes take n × 20 ms. (A body that never comes would block
+// the transport, which waits for the body reader before giving up.)
+type slowBody struct{ n int }
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if b.n == 0 {
+		return 0, io.EOF
+	}
+	<-time.After(20 * time.Millisecond)
+	p[0] = 'x'
+	b.n--
+	return 1, nil
+}
+
+// A text asset upload is bounded like a JSON call (response header timeout):
+// config.MinTextTaskDeadline counts on it. A package gets the transfer timeout.
+func TestUploadTimeoutOfEachKind(t *testing.T) {
+	tests := []struct {
+		kind string
+		// The upload fails after at least `after` and before `within`.
+		after, within time.Duration
+	}{
+		{client.FileKindAsset, 0, 1500 * time.Millisecond}, // well before the 2 s transfer timeout
+		{client.FileKindPackage, 2 * time.Second, time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+			}))
+			t.Cleanup(srv.Close)
+			c, err := client.NewFileService(srv.URL, client.Options{
+				ResponseHeaderTimeout: 100 * time.Millisecond,
+				TransferTimeout:       2 * time.Second,
+			})
+			require.NoError(t, err)
+			ctx, _ := taskContext(t)
+			u := markdownUpload("# Title\n")
+			const size = 200 // 4 s to send, longer than both timeouts
+			u.Kind, u.Body, u.Size, u.SHA256 = tt.kind, &slowBody{n: size}, size, ""
+
+			start := time.Now()
+			_, err = c.Upload(ctx, u)
+			elapsed := time.Since(start)
+			requireTaskError(t, err, domain.CodeDependencyUnavailable, true)
+			assert.GreaterOrEqual(t, elapsed, tt.after)
+			assert.Less(t, elapsed, tt.within)
 		})
 	}
 }
