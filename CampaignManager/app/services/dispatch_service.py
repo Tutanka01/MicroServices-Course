@@ -92,6 +92,9 @@ async def start_queued_jobs(session: AsyncSession, max_running: int) -> list[str
             if result.rowcount != 1:
                 break  # the company is at its limit
             started.append(job_id)
+    for job_id in started:
+        # A retried job whose assets are all final only needs packaging again.
+        await job_service.advance_job(session, job_id)
     await session.commit()
     for job_id in started:
         log.info("job_started", job_id=job_id)

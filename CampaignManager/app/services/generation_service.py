@@ -25,6 +25,17 @@ async def latest_brief(session: AsyncSession, campaign_id: str, company_id: str)
     )
 
 
+async def check_queue_capacity(session: AsyncSession, company_id: str, max_queued: int) -> None:
+    """Fair use (section 3.3): a company cannot pile up more than max_queued waiting jobs."""
+    queued = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.company_id == company_id, Job.status == JobStatus.QUEUED.value)
+    )
+    if queued >= max_queued:
+        raise RateLimitError("Too many jobs are waiting. Try again later.", QUEUE_FULL_RETRY_S)
+
+
 async def create_job(
     session: AsyncSession,
     auth: AuthClient,
@@ -42,14 +53,7 @@ async def create_job(
     """
     company_id = campaign.company_id
 
-    # Fair use (section 3.3): a company cannot pile up more than max_queued_jobs waiting jobs.
-    queued = await session.scalar(
-        select(func.count())
-        .select_from(Job)
-        .where(Job.company_id == company_id, Job.status == JobStatus.QUEUED.value)
-    )
-    if queued >= max_queued_jobs:
-        raise RateLimitError("Too many jobs are waiting. Try again later.", QUEUE_FULL_RETRY_S)
+    await check_queue_capacity(session, company_id, max_queued_jobs)
 
     # BR3: the latest brief must be analysed. Local check first, before any network call.
     brief = await latest_brief(session, campaign.id, company_id)

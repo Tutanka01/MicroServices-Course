@@ -1,10 +1,10 @@
-"""Generation job endpoints (FR8, FR10, BR3, BR5, Idempotency-Key)."""
+"""Generation job endpoints: create, status and retry (FR8, FR10, BR3, BR5)."""
 
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,7 @@ from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
 from app.db.models import Task
 from app.domain.enums import TaskStatus
-from app.services import campaign_service, generation_service, idempotency
+from app.services import campaign_service, generation_service, idempotency, retry_service
 
 router = APIRouter(prefix="/campaigns", tags=["jobs"])
 
@@ -63,6 +63,11 @@ class JobAccepted(BaseModel):
     jobId: str
     status: str
     statusUrl: str
+
+
+class RetryRequest(BaseModel):
+    jobId: str | None = None  # default: the latest finished job of the campaign
+    failedAssetIds: list[str] | None = Field(default=None, max_length=50)  # default: all failed
 
 
 @router.post("/{campaign_id}/generate", status_code=202)
@@ -160,4 +165,31 @@ async def get_job(
         createdAt=job.created_at,
         startedAt=job.started_at,
         finishedAt=job.finished_at,
+    )
+
+
+@router.post("/{campaign_id}/retry", status_code=202)
+async def retry(
+    campaign_id: str,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    body: RetryRequest | None = None,
+) -> JobAccepted:
+    """Run the failed assets of a finished job again (all, or `failedAssetIds`), with the
+    versions it pinned. The job goes back to QUEUED; poll its statusUrl."""
+    body = body or RetryRequest()
+    await campaign_service.get_campaign_for_company(session, campaign_id, user.company_id)
+    job = await retry_service.retry_job(
+        session,
+        campaign_id=campaign_id,
+        company_id=user.company_id,
+        job_id=body.jobId,
+        task_ids=body.failedAssetIds,
+        max_queued_jobs=request.app.state.settings.max_queued_jobs_per_company,
+    )
+    await session.commit()
+    request.app.state.dispatch_wake.set()
+    return JobAccepted(
+        jobId=job.id, status=job.status, statusUrl=f"/api/v1/campaigns/{campaign_id}/jobs/{job.id}"
     )

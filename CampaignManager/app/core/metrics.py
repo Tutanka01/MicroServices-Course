@@ -32,6 +32,7 @@ RESULTS_CONSUMED = Counter(
     "(applied, duplicate, invalid, unhandled, requeued).",
     ["outcome"],
 )
+ASSETS_RETRIED = Counter("assets_retried_total", "Failed assets sent again by a user retry.")
 FILES_COMPENSATED = Counter(
     "files_compensated_total",
     "Deletes of unused task files in the File Service, by outcome (done, failed).",
