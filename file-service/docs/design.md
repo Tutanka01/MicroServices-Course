@@ -86,17 +86,17 @@ Same envelope as the campaign-manager (SAD §3.3):
 
 | HTTP | `error.code` | When | Retry? |
 |---|---|---|---|
-| 400 | `VALIDATION_ERROR` | missing/invalid parameter or label, unknown `kind`, bad ID, `run` < 1, missing `Content-Type`, empty file | no |
+| 400 | `VALIDATION_ERROR` | missing/invalid parameter or label, unknown `kind`, bad ID, `run` < 1, missing `Content-Type`, empty file, body shorter than `Content-Length` | no |
 | 400 | `CHECKSUM_MISMATCH` | `X-Content-SHA256` given and different from the received bytes | yes (resend) |
 | 401 | `INVALID_TOKEN` | missing, expired, forged JWT or download token — one answer for all | no |
 | 403 | `INSUFFICIENT_ROLE` | `platform_admin` on company files (BR9) | no |
 | 404 | `RESOURCE_NOT_FOUND` | unknown file, **file of another company**, file not `AVAILABLE`; internal route reached through Traefik | no |
 | 409 | `CONFLICT` | same idempotency key currently being uploaded elsewhere | **yes**, with backoff |
 | 411 | `LENGTH_REQUIRED` | upload without `Content-Length` (chunked) | no |
-| 413 | `FILE_TOO_LARGE` | `Content-Length` or actual body above the limit of the kind | no |
+| 413 | `FILE_TOO_LARGE` | `Content-Length` above the limit of the kind, refused before any byte is read (the service never reads more than `Content-Length`) | no |
 | 415 | `UNSUPPORTED_FILE_TYPE` | type not allowed for the kind, or bytes do not match it | no |
 | 500 | `INTERNAL_ERROR` | anything else; generic message | yes (bounded) |
-| 503 | `SERVICE_UNAVAILABLE` | MinIO or SQLite down; header `Retry-After: 5` | **yes** |
+| 503 | `SERVICE_UNAVAILABLE` | MinIO or SQLite down, or upload not finished within 60 s; header `Retry-After: 5` | **yes** |
 
 Rules: branch on `error.code`, never on `message`. Messages never contain bucket names, object
 keys, SQL or stack traces. `401` responses also carry `WWW-Authenticate: Bearer`. An unknown route
