@@ -9,6 +9,7 @@ from app.clients.files import StoredFile
 from app.config import Settings
 from app.core.errors import ServiceUnavailableError
 from app.main import create_app
+from tests.utils.fakes import FakeBroker
 from tests.utils.tokens import COMPANY_ID, generate_keypair, make_token
 
 PRIVATE, PUBLIC = generate_keypair()
@@ -48,18 +49,27 @@ def _auth(**overrides: object) -> dict:
     return {"Authorization": f"Bearer {make_token(PRIVATE, **overrides)}"}
 
 
-def _start(client: TestClient, app: FastAPI, files: FakeFiles) -> str:
-    """Swap the File Service for the fake and create a campaign; return its id."""
+def _start(
+    client: TestClient, app: FastAPI, files: FakeFiles, broker: FakeBroker | None = None
+) -> str:
+    """Swap the File Service and the broker for fakes and create a campaign; return its id."""
     app.state.files_client = files
+    app.state.broker = broker or FakeBroker()
     response = client.post(
         "/api/v1/campaigns", json={"name": "Launch", "channels": ["WEB"]}, headers=_auth()
     )
     return response.json()["campaignId"]
 
 
-def _upload(client: TestClient, campaign_id: str, name="brief.pdf", data=PDF, ctype=None):
+def _upload(
+    client: TestClient, campaign_id: str, name="brief.pdf", data=PDF, ctype=None, headers=None
+):
     files = {"file": (name, data, ctype or "application/octet-stream")}
-    return client.post(f"/api/v1/campaigns/{campaign_id}/brief", files=files, headers=_auth())
+    return client.post(
+        f"/api/v1/campaigns/{campaign_id}/brief",
+        files=files,
+        headers={**_auth(), **(headers or {})},
+    )
 
 
 def _count(app: FastAPI, table: str) -> int:
@@ -72,20 +82,22 @@ def _count(app: FastAPI, table: str) -> int:
 
 def test_upload_stores_the_brief_and_returns_202(app: FastAPI) -> None:
     files = FakeFiles()
+    broker = FakeBroker()
     with TestClient(app) as client:
-        campaign_id = _start(client, app, files)
-        response = _upload(client, campaign_id)
+        campaign_id = _start(client, app, files, broker)
+        response = _upload(client, campaign_id, headers={"X-Correlation-ID": "req-42"})
         campaign = client.get(f"/api/v1/campaigns/{campaign_id}", headers=_auth()).json()
 
     assert response.status_code == 202
     body = response.json()
-    assert body.pop("briefId").startswith("brf_")
+    brief_id = body.pop("briefId")
+    assert brief_id.startswith("brf_")
     assert body == {
         "campaignId": campaign_id,
         "filename": "brief.pdf",
         "contentType": "application/pdf",
         "sizeBytes": len(PDF),
-        "analysisStatus": "PENDING",
+        "analysisStatus": "ANALYSING",
     }
     assert files.calls == [
         {
@@ -99,6 +111,15 @@ def test_upload_stores_the_brief_and_returns_202(app: FastAPI) -> None:
     assert campaign["status"] == "BRIEF_UPLOADED"
     assert _count(app, "briefs") == 1
     assert _count(app, "upload_events") == 1
+    [(queue, message)] = broker.published
+    assert queue == "campaign.analysis"
+    assert message["messageType"] == "campaign.analysis.requested"
+    assert message["taskType"] == "BRIEF_ANALYSIS"
+    assert (message["jobId"], message["taskId"]) == (brief_id, brief_id)
+    assert (message["campaignId"], message["companyId"]) == (campaign_id, COMPANY_ID)
+    assert (message["run"], message["attempt"]) == (1, 1)
+    assert message["correlationId"] == "req-42"
+    assert message["input"] == {"briefFileId": "file_abc"}
 
 
 def test_markdown_gets_its_canonical_type_and_a_bare_filename(app: FastAPI) -> None:
@@ -141,13 +162,15 @@ def test_invalid_files_never_reach_the_file_service(
     app: FastAPI, name: str, data: bytes, status: int, code: str
 ) -> None:
     files = FakeFiles()
+    broker = FakeBroker()
     with TestClient(app) as client:
-        campaign_id = _start(client, app, files)
+        campaign_id = _start(client, app, files, broker)
         response = _upload(client, campaign_id, name=name, data=data)
 
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
     assert files.calls == []
+    assert broker.published == []
     assert _count(app, "upload_events") == 0
 
 
@@ -198,3 +221,17 @@ def test_platform_admin_cannot_upload(app: FastAPI) -> None:
 
     assert response.status_code == 403
     assert files.calls == []
+
+
+@pytest.mark.parametrize("broker", [FakeBroker(ready=False), FakeBroker(TimeoutError())])
+def test_broker_down_is_503_and_records_nothing(app: FastAPI, broker: FakeBroker) -> None:
+    with TestClient(app) as client:
+        campaign_id = _start(client, app, FakeFiles(), broker)
+        response = _upload(client, campaign_id)
+        campaign = client.get(f"/api/v1/campaigns/{campaign_id}", headers=_auth()).json()
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    assert campaign["status"] == "CREATED"
+    assert _count(app, "briefs") == 0
+    assert _count(app, "upload_events") == 0  # the user can upload again at no cost

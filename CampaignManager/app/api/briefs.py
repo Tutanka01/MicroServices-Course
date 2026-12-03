@@ -1,5 +1,6 @@
-"""Brief upload endpoint (FR4, BR2, BR6)."""
+"""Brief upload (FR4, BR2, BR6) and its analysis state (FR5)."""
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -17,7 +18,8 @@ from app.domain.brief_validation import (
     read_limited,
     validate_brief,
 )
-from app.services import brief_service, campaign_service
+from app.domain.enums import AnalysisStatus
+from app.services import analysis_service, brief_service, campaign_service
 
 router = APIRouter(prefix="/campaigns", tags=["briefs"])
 
@@ -49,6 +51,17 @@ class BriefOut(BaseModel):
     contentType: str
     sizeBytes: int
     analysisStatus: str
+
+
+class AnalysisOut(BaseModel):
+    campaignId: str
+    briefId: str
+    filename: str
+    status: str  # PENDING, ANALYSING, ANALYSED or FAILED
+    summary: dict | None  # set when ANALYSED: summary, keyMessages, objectives, tone...
+    error: str | None  # user-safe message, set when FAILED
+    uploadedAt: datetime
+    analysedAt: datetime | None
 
 
 @router.post("/{campaign_id}/brief", status_code=202, openapi_extra=_MULTIPART_BODY)
@@ -84,11 +97,13 @@ async def upload_brief(
     brief = await brief_service.save_brief(
         session,
         request.app.state.files_client,
+        request.app.state.broker,
         company_id=user.company_id,
         campaign_id=campaign_id,
         filename=filename,
         content_type=content_type,
         content=content,
+        publish_timeout_s=settings.rabbitmq_publish_timeout_s,
     )
     BRIEFS_UPLOADED.inc()
     return BriefOut(
@@ -98,4 +113,26 @@ async def upload_brief(
         contentType=brief.content_type,
         sizeBytes=brief.size_bytes,
         analysisStatus=brief.analysis_status,
+    )
+
+
+@router.get("/{campaign_id}/analysis")
+async def get_analysis(
+    campaign_id: str,
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AnalysisOut:
+    """Analysis of the latest brief. Poll it after the upload until it is ANALYSED or FAILED."""
+    brief = await analysis_service.get_analysis(session, campaign_id, user.company_id)
+    analysed = brief.analysis_status == AnalysisStatus.ANALYSED
+    failed = brief.analysis_status == AnalysisStatus.FAILED
+    return AnalysisOut(
+        campaignId=campaign_id,
+        briefId=brief.id,
+        filename=brief.filename,
+        status=brief.analysis_status,
+        summary=brief.analysis_summary if analysed else None,
+        error=brief.analysis_error if failed else None,
+        uploadedAt=brief.uploaded_at,
+        analysedAt=brief.analysed_at,
     )

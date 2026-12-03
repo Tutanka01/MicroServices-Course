@@ -1,4 +1,7 @@
-"""Brief business logic: upload quota (BR6) and storage. Every query takes company_id (BR1)."""
+"""Brief business logic: upload quota (BR6), storage and the analysis request.
+
+Every query takes company_id (BR1).
+"""
 
 import math
 from datetime import datetime, timedelta
@@ -8,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.files import FilesClient
 from app.core.errors import RateLimitError
-from app.db.models import Brief, Campaign, UploadEvent, utcnow
+from app.db.models import Brief, Campaign, UploadEvent, new_id, utcnow
 from app.domain.enums import AnalysisStatus, CampaignStatus
+from app.messaging.broker import Broker
+from app.services import analysis_service
 
 WINDOW = timedelta(hours=1)
 
@@ -47,17 +52,24 @@ def record_upload(session: AsyncSession, company_id: str) -> None:
 async def save_brief(
     session: AsyncSession,
     files: FilesClient,
+    broker: Broker | None,
     *,
     company_id: str,
     campaign_id: str,
     filename: str,
     content_type: str,
     content: bytes,
+    publish_timeout_s: float,
 ) -> Brief:
-    """Store the validated brief in the File Service, then record it in one transaction.
+    """Store the brief in the File Service, request its analysis, then record it.
 
-    shortcut: if the commit fails after the upload, the stored file stays orphaned until the
-    File Service retention removes it (30 days); add a compensating delete if that matters.
+    Nothing is written before the broker acks the request, so the write lock is never held
+    while waiting for RabbitMQ, and a failed request (503) leaves no brief and uses no quota.
+
+    shortcut: if a later step fails, the stored file stays orphaned until the File Service
+    retention removes it (30 days); add a compensating delete if that matters. If the commit
+    fails after the ack, the worker analyses a brief that does not exist and its result is
+    dropped (commit 16).
     """
     stored = await files.store_brief(
         company_id=company_id,
@@ -67,14 +79,16 @@ async def save_brief(
         data=content,
     )
     brief = Brief(
+        id=new_id("brf"),
         campaign_id=campaign_id,
         company_id=company_id,
         file_id=stored.file_id,
         filename=filename,
         content_type=stored.content_type,
         size_bytes=stored.size_bytes,
-        analysis_status=AnalysisStatus.PENDING.value,
+        analysis_status=AnalysisStatus.ANALYSING.value,
     )
+    await analysis_service.request_analysis(broker, brief, publish_timeout_s)
     session.add(brief)
     record_upload(session, company_id)
     # A new brief replaces the previous one, whatever the analysis state was.

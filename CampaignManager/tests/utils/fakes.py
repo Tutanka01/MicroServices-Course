@@ -1,4 +1,8 @@
-"""Fake internal clients for the job tests: no network, configurable answers."""
+"""Fake internal clients and broker for the tests: no network, configurable answers."""
+
+import json
+
+from pamqp.commands import Basic
 
 from app.clients.auth import BrandProfile
 
@@ -28,4 +32,48 @@ class FakeGuidelines:
         return self.active
 
     async def aclose(self) -> None:
+        pass
+
+
+class FakeExchange:
+    """Default exchange: records every publish and answers with `outcome` (ack by default)."""
+
+    def __init__(self, outcome) -> None:
+        self.outcome = outcome
+        self.calls: list[dict] = []
+
+    async def publish(self, message, routing_key, mandatory=False, timeout=None):  # noqa: ASYNC109
+        self.calls.append(
+            {"message": message, "routing_key": routing_key, "mandatory": mandatory,
+             "timeout": timeout}
+        )  # fmt: skip
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+class FakeChannel:
+    def __init__(self, outcome) -> None:
+        self.default_exchange = FakeExchange(outcome)
+
+
+class FakeBroker:
+    """Stands in for app.messaging.broker.Broker. Set it as app.state.broker."""
+
+    def __init__(self, outcome=None, ready: bool = True) -> None:
+        self.channel = FakeChannel(Basic.Ack() if outcome is None else outcome)
+        self.ready = ready
+
+    def is_ready(self) -> bool:
+        return self.ready
+
+    @property
+    def published(self) -> list[tuple[str, dict]]:
+        """(queue, decoded body) of every publish attempt."""
+        return [
+            (call["routing_key"], json.loads(call["message"].body))
+            for call in self.channel.default_exchange.calls
+        ]
+
+    async def close(self) -> None:
         pass

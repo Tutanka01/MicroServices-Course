@@ -10,40 +10,12 @@ from pamqp.commands import Basic
 from app.core.errors import ServiceUnavailableError
 from app.messaging.messages import AnalysisInput, AnalysisRequested
 from app.messaging.publisher import RETRY_AFTER_S, publish
+from tests.utils.fakes import FakeBroker
 
 MESSAGE = AnalysisRequested(
     job_id="job_1", task_id="tsk_1", campaign_id="cmp_1", company_id="org_1", run=1, attempt=1,
     correlation_id="corr_1", input=AnalysisInput(brief_file_id="fil_1"),
 )  # fmt: skip
-
-
-class FakeExchange:
-    def __init__(self, outcome) -> None:
-        self.outcome = outcome
-        self.calls: list[dict] = []
-
-    async def publish(self, message, routing_key, mandatory=False, timeout=None):  # noqa: ASYNC109
-        self.calls.append(
-            {"message": message, "routing_key": routing_key, "mandatory": mandatory,
-             "timeout": timeout}
-        )  # fmt: skip
-        if isinstance(self.outcome, BaseException):
-            raise self.outcome
-        return self.outcome
-
-
-class FakeChannel:
-    def __init__(self, outcome) -> None:
-        self.default_exchange = FakeExchange(outcome)
-
-
-class FakeBroker:
-    def __init__(self, outcome=None, ready: bool = True) -> None:
-        self.channel = FakeChannel(Basic.Ack() if outcome is None else outcome)
-        self.ready = ready
-
-    def is_ready(self) -> bool:
-        return self.ready
 
 
 def _publish(broker) -> None:
