@@ -124,3 +124,24 @@ func TestOwnRegistry(t *testing.T) {
 	assert.Equal(t, 1, n)
 	assert.True(t, strings.HasPrefix(scrape(t, a), "# HELP"))
 }
+
+func TestHTTPClientMetrics(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	m.HTTPRequestDone("file-service", 201, 30*time.Millisecond)
+	m.HTTPRequestDone("file-service", 200, 30*time.Millisecond)
+	m.HTTPRequestDone("auth-company", 404, time.Millisecond)
+	m.HTTPRequestDone("best-practices", 503, time.Millisecond)
+	m.HTTPRequestDone("best-practices", 0, 5*time.Second) // no answer
+
+	body := scrape(t, m)
+	for _, want := range []string{
+		`gw_http_client_requests_total{code_class="2xx",dependency="file-service"} 2`,
+		`gw_http_client_requests_total{code_class="4xx",dependency="auth-company"} 1`,
+		`gw_http_client_requests_total{code_class="5xx",dependency="best-practices"} 1`,
+		`gw_http_client_requests_total{code_class="error",dependency="best-practices"} 1`,
+		`gw_http_client_duration_seconds_bucket{dependency="file-service",le="0.05"} 2`,
+		`gw_http_client_duration_seconds_count{dependency="best-practices"} 2`,
+	} {
+		assert.Contains(t, body, want)
+	}
+}

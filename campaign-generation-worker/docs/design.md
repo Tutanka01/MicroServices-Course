@@ -111,8 +111,8 @@ The JSON Schemas and examples live in `contracts/` (see `contracts/README.md`); 
 |---|---|---|
 | best-practices | `GET /internal/v1/guidelines/{channel}?version={v}` | Rules and format limits of the channel |
 | auth-company | `GET /internal/v1/companies/{companyId}/profile?version={v}` | Brand profile (name, mission, vision…) |
-| file-service | `POST /internal/v1/files` **(pending)** | Store an asset or a package |
-| file-service | `GET /internal/v1/files/{fileId}/content?companyId=…` **(pending)** | Read assets when packaging |
+| file-service | `POST /internal/v1/files?companyId=…&kind=asset\|package&campaignId=…&taskId=…&run=…&filename=…` (raw body) | Store an asset or a package |
+| file-service | `GET /internal/v1/files/{fileId}/content?companyId=…` | Read assets when packaging |
 | OpenAI | Chat Completions API (HTTPS) | Generate the text |
 
 - best-practices and auth-company are called on internal routes: no user JWT, not routed by the gateway.
@@ -123,6 +123,25 @@ The JSON Schemas and examples live in `contracts/` (see `contracts/README.md`); 
 - **auth-company** answers `companyId`, `version`, `current`, `name`, `logoFileId`, `colours[]`, `mission`,
   `vision`, `background` and `updatedAt`. An old version answers `200` with `"current": false`; an unknown version or
   company answers `404 RESOURCE_NOT_FOUND`. There is no `tone` and no `values`: the worker leaves them empty.
+- **file-service** (contract: `file-service/docs/openapi.yaml`): the upload sends the raw body with `Content-Type`,
+  `Content-Length` and `X-Content-SHA256`. It is idempotent on `(companyId, taskId, run, kind)`: `201` for a new file,
+  `200` with the file stored first for a replay, `409` while the same key is being uploaded elsewhere (retried). The
+  answer echoes `companyId`. A download answers `404` for a file of another company and carries `X-Company-Id`,
+  `X-Campaign-Id` and `X-Task-Id`, which the worker compares with the task.
+
+The clients (`internal/client`) never follow redirects, never use a proxy, never send `X-Forwarded-*` (the internal
+routes answer `404` to them), send `X-Correlation-ID`, and cap every answer (JSON 1 MiB, asset 100 MiB, package
+200 MiB). They check what they get back:
+
+| Answer | Error code |
+|---|---|
+| `404` (unknown version, company or file) | `INPUT_NOT_FOUND` |
+| Timeout, connection error, `408`, `429`, `5xx`, upload `409`, unusable answer | `DEPENDENCY_UNAVAILABLE` (retried) |
+| `413`, or an answer over its limit | `INPUT_TOO_LARGE` |
+| Profile, stored file or downloaded file of another company (or campaign, task) | `TENANT_MISMATCH` |
+| Guideline of another channel or version | `GUIDELINE_VERSION_MISMATCH` |
+| Brand profile of another version | `INPUT_NOT_FOUND` |
+| Other `3xx` / `4xx` | `INTERNAL_ERROR` (not retried) |
 
 Timeouts: connect 2 s, response 5 s, file streams 20 s, LLM 180 s.
 

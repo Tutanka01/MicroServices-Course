@@ -104,3 +104,17 @@ func With(ctx context.Context, args ...any) (context.Context, *slog.Logger) {
 	l := FromContext(ctx).With(args...)
 	return WithLogger(ctx, l), l
 }
+
+type correlationKey struct{}
+
+// WithCorrelationID returns a copy of ctx carrying the correlation ID of the
+// task, so that outgoing HTTP calls can send it (X-Correlation-ID).
+func WithCorrelationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, correlationKey{}, id)
+}
+
+// CorrelationID returns the correlation ID stored in ctx, or "" if there is none.
+func CorrelationID(ctx context.Context) string {
+	id, _ := ctx.Value(correlationKey{}).(string)
+	return id
+}

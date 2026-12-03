@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/observability/logging"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/store"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/task"
 )
@@ -196,6 +197,19 @@ func TestSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, domain.StateSucceeded, entry.State)
+}
+
+// The handler's context carries the correlation ID of the task, for the
+// X-Correlation-ID header of the internal HTTP calls.
+func TestHandlerContextCarriesCorrelationID(t *testing.T) {
+	var got string
+	e := newEnv(t, "", func(ctx context.Context) ([]domain.ResultAsset, error) {
+		got = logging.CorrelationID(ctx)
+		return succeed(ctx)
+	})
+	out, _ := e.deliver(context.Background(), taskBody(t, 1, 1))
+	assert.Equal(t, task.OutcomeSucceeded, out)
+	assert.Equal(t, "c0a8-41f2-job_789", got)
 }
 
 // The same message delivered to two replicas sharing the task log: one handler

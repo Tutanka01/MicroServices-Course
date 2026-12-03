@@ -1,0 +1,67 @@
+{
+  "_comment": "Answers of GET /internal/v1/companies/{companyId}/profile?version={version} (auth-company, plan §11). Two companies: company_001 (current brand_v3, older brand_v2) and company_002 (brand_v1). company_003 answers with the profile of company_002 on purpose (TENANT_MISMATCH).",
+  "entries": [
+    {
+      "companyId": "company_001",
+      "version": "brand_v3",
+      "answer": {
+        "companyId": "company_001",
+        "version": "brand_v3",
+        "current": true,
+        "name": "Acme Pumps",
+        "logoFileId": "file_k3j5mfrggzdfmztwq2lknnwg23",
+        "colours": ["#0A3D62", "#F5F6FA"],
+        "mission": "Move fluids with less energy.",
+        "vision": "Every plant runs on efficient pumps.",
+        "background": "Family company founded in 1987, maker of industrial pumps for the food industry.",
+        "updatedAt": "2026-11-30T09:00:00Z"
+      }
+    },
+    {
+      "companyId": "company_001",
+      "version": "brand_v2",
+      "answer": {
+        "companyId": "company_001",
+        "version": "brand_v2",
+        "current": false,
+        "name": "Acme Pumps",
+        "logoFileId": null,
+        "colours": ["#0A3D62"],
+        "mission": "Reliable pumps for every plant.",
+        "vision": "",
+        "background": "Family company founded in 1987.",
+        "updatedAt": "2026-06-01T09:00:00Z"
+      }
+    },
+    {
+      "companyId": "company_002",
+      "version": "brand_v1",
+      "answer": {
+        "companyId": "company_002",
+        "version": "brand_v1",
+        "current": true,
+        "name": "Northwind Coffee",
+        "logoFileId": null,
+        "colours": ["#6F4E37"],
+        "mission": "Great coffee, fairly sourced.",
+        "vision": "A fair cup in every office.",
+        "background": "Roaster and office coffee supplier since 2012.",
+        "updatedAt": "2026-10-15T09:00:00Z"
+      }
+    },
+    {
+      "companyId": "company_003",
+      "version": "brand_v1",
+      "answer": {
+        "companyId": "company_002",
+        "version": "brand_v1",
+        "current": true,
+        "name": "Northwind Coffee",
+        "mission": "Great coffee, fairly sourced.",
+        "vision": "A fair cup in every office.",
+        "background": "Roaster and office coffee supplier since 2012.",
+        "updatedAt": "2026-10-15T09:00:00Z"
+      }
+    }
+  ]
+}

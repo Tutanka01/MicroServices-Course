@@ -33,13 +33,15 @@ make build                      # builds bin/generation-worker
 ./bin/generation-worker healthcheck   # GET /health/live on GW_HTTP_ADDR; exit 0 on 200, else 1
 ```
 
-Local run against the dev broker (`deploy/rabbitmq/README.md` explains how to get the definitions):
+Local run against the dev broker (`deploy/rabbitmq/README.md` explains how to get the definitions) and the dev
+stubs of best-practices, auth-company and file-service (`make stubs`, see below):
 
 ```sh
 make dev-up                                     # RabbitMQ with the shared definitions (demo delays)
+make stubs &                                    # dev stubs on 127.0.0.1:8090
 GW_AMQP_HOST=localhost GW_AMQP_USER=generation-worker GW_AMQP_PASSWORD=<dev password> \
 GW_DB_PATH=./data/generation.db GW_TIME_SCALE=60 \
-GW_BEST_PRACTICES_URL=http://localhost:8081 GW_AUTH_COMPANY_URL=http://localhost:8082 GW_FILE_SERVICE_URL=http://localhost:8083 \
+GW_BEST_PRACTICES_URL=http://localhost:8090 GW_AUTH_COMPANY_URL=http://localhost:8090 GW_FILE_SERVICE_URL=http://localhost:8090 \
   ./bin/generation-worker run
 GW_PUBLISH_AMQP_URL=amqp://generation-worker:<dev password>@localhost:5672/ \
   go run ./cmd/publish-task -file contracts/examples/campaign.generation.requested.json -via-retry
@@ -107,6 +109,8 @@ with code 1 and `restart: unless-stopped` starts it again (the reconnect supervi
 | `gw_tasks_total` | counter: settled deliveries | `task_type`, `status` (protocol outcome: `succeeded`, `failed`, `retried`, `deferred`, `replayed`, `stale`, `requeued`, `dead_lettered`), `error_code` (empty when there is no error) |
 | `gw_task_duration_seconds` | histogram: handler duration of one attempt (buckets 0.25 s to 300 s) | `task_type` |
 | `gw_tasks_in_flight` | gauge: handlers running now | `task_type` |
+| `gw_http_client_requests_total` | counter: calls to internal services | `dependency` (`best-practices`, `auth-company`, `file-service`), `code_class` (`2xx`, `4xx`, `5xx`, `error` when no answer) |
+| `gw_http_client_duration_seconds` | histogram: time until the response headers (buckets 5 ms to 20 s) | `dependency` |
 
 `task_type` is `TEXT_GENERATION`, `PACKAGING` or `unknown` (an undecodable message). No label ever holds a company or
 task ID. Each metric is added in the step that creates the behaviour it measures.
@@ -150,6 +154,31 @@ make dev-down
 To read a probe without publishing a port, run a throwaway container in the replica's network namespace:
 `docker run --rm --network container:<replica> alpine wget -qO- http://127.0.0.1:8080/metrics`.
 
+## Dev stubs
+
+`cmd/devstubs` (code in `internal/devstubs`) stands in for best-practices, auth-company and file-service, on one port.
+It follows the routes, status codes and error envelope of their contracts (`docs/design.md` §3.2), keeps files in
+memory, and answers from the fixtures in `internal/devstubs/fixtures/`:
+
+| Request | Answer |
+|---|---|
+| guideline `LINKEDIN`, `INSTAGRAM`, `TIKTOK`, `WEB` at `v2` (and `LINKEDIN` `v1`, inactive) | `200` |
+| guideline `LINKEDIN` `v9` | another version (`GUIDELINE_VERSION_MISMATCH`) |
+| profile `company_001` at `brand_v3` (current) or `brand_v2`; `company_002` at `brand_v1` | `200` |
+| profile `company_003` at `brand_v1` | the profile of `company_002` (`TENANT_MISMATCH`) |
+| any other guideline or profile | `404` |
+| upload `POST /internal/v1/files` | `201`, then `200` with the same `fileId` for the same `(companyId, taskId, run, kind)` |
+| `GET /internal/v1/files/{fileId}/content?companyId=…` | the file with its ownership headers; `404` for another company |
+| `GET /dev/files` (stub only) | metadata of every stored file |
+
+Internal routes answer `404` to requests carrying `X-Forwarded-For` or `X-Forwarded-Host`, like the real services.
+
+```sh
+make stubs                                        # go run ./cmd/devstubs -addr 127.0.0.1:8090
+curl -s localhost:8090/dev/files | jq
+curl -s 'localhost:8090/internal/v1/files/<fileId>/content?companyId=company_001'
+```
+
 ## Development
 
 | Command | What it does |
@@ -158,6 +187,7 @@ To read a probe without publishing a port, run a throwaway container in the repl
 | `make test` | Unit tests with the race detector |
 | `make docker-build` | Build the container image |
 | `make dev-up` / `make dev-workers` / `make dev-down` | Dev broker alone / broker + 3 worker containers / stop everything |
+| `make stubs` | Dev stubs of best-practices, auth-company and file-service on `127.0.0.1:8090` |
 | `make lint` | golangci-lint (config in `.golangci.yml`) |
 | `make secrets` | gitleaks scan of this folder (config in `.gitleaks.toml`) |
 | `make vuln` | govulncheck on dependencies |
@@ -170,11 +200,14 @@ CI runs the same checks on every push that touches this folder (`.github/workflo
 ```
 cmd/generation-worker/   entrypoint (sub-commands: run, healthcheck, version, help)
 cmd/publish-task/        dev tool: publish a task message (GW_PUBLISH_AMQP_URL)
+cmd/devstubs/            dev tool: stubs of best-practices, auth-company and file-service
 contracts/               JSON Schemas and examples of the RabbitMQ messages (shared with the other teams)
 docs/design.md           design: responsibilities, messages, flows, reliability, security
 internal/buildinfo/      version metadata injected at build time
 internal/app/            wiring and lifecycle: task log, health and metrics server, RabbitMQ, consumers, pruner
+internal/client/         HTTP clients of best-practices, auth-company and file-service (limits, error mapping, tenant checks)
 internal/config/         environment configuration, validation, time model
+internal/devstubs/       the dev stubs (fixtures, in-memory files), also used by tests
 internal/domain/         task and result messages, validation, asset catalogue, error codes, generation inputs
 internal/llm/            provider interface, simulator, prompt, output checks and repair, Markdown rendering
 internal/messaging/      RabbitMQ connection, confirmed publisher, consumer, topology check

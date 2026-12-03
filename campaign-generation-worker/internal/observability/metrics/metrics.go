@@ -3,12 +3,14 @@
 //
 // Labels never carry a companyId, a taskId or any other unbounded value. Each
 // metric is added in the step that creates the behaviour it measures
-// (implementation plan §8.2); this file holds those of step 1.4.
+// (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
+// calls (step 2.2).
 package metrics
 
 import (
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -16,6 +18,11 @@ import (
 
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
 )
+
+// HTTPDurationBuckets are the buckets of internal HTTP calls, in seconds.
+// Calls are bounded by the response header timeout (5 s) or, for file
+// transfers, by the transfer timeout (20 s).
+var HTTPDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20}
 
 // DurationBuckets are the buckets of task durations, in seconds (plan §8.2).
 // They cover the demo (TIME_SCALE=60) and real-world durations.
@@ -41,6 +48,9 @@ type Metrics struct {
 	tasks    *prometheus.CounterVec
 	duration *prometheus.HistogramVec
 	inFlight *prometheus.GaugeVec
+
+	httpRequests *prometheus.CounterVec
+	httpDuration *prometheus.HistogramVec
 }
 
 // New registers the metrics on a new registry. amqpConnected is called at
@@ -63,6 +73,15 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Name: "gw_tasks_in_flight",
 			Help: "Task handlers running now.",
 		}, []string{"task_type"}),
+		httpRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gw_http_client_requests_total",
+			Help: "Calls to internal services, by dependency and status class (error: no answer).",
+		}, []string{"dependency", "code_class"}),
+		httpDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "gw_http_client_duration_seconds",
+			Help:    "Duration of calls to internal services until the response headers, in seconds.",
+			Buckets: HTTPDurationBuckets,
+		}, []string{"dependency"}),
 	}
 
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -81,7 +100,7 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 		return 0
 	})
 
-	reg.MustRegister(m.tasks, m.duration, m.inFlight, buildInfo, connected)
+	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.httpRequests, m.httpDuration, buildInfo, connected)
 
 	// Export the series of every task type from the start (at 0), so that
 	// dashboards and rate() see them before the first task.
@@ -124,4 +143,20 @@ func label(t domain.TaskType) string {
 		return string(t)
 	}
 	return unknownTaskType
+}
+
+// HTTPRequestDone records one call to an internal service (client.Observer).
+// dependency is a fixed service name; status is the HTTP status, 0 when no
+// answer was received.
+func (m *Metrics) HTTPRequestDone(dependency string, status int, d time.Duration) {
+	m.httpRequests.WithLabelValues(dependency, codeClass(status)).Inc()
+	m.httpDuration.WithLabelValues(dependency).Observe(d.Seconds())
+}
+
+// codeClass returns "2xx", "4xx"… for a status, "error" when there was no answer.
+func codeClass(status int) string {
+	if status < 100 || status > 599 {
+		return "error"
+	}
+	return strconv.Itoa(status/100) + "xx"
 }

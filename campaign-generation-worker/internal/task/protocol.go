@@ -226,7 +226,7 @@ func (p *Processor) process(ctx context.Context, d Delivery, rep *report) Outcom
 		slog.Int(logging.KeyAttempt, e.Attempt),
 		slog.Int("run", e.Run),
 	)
-	ctx = logging.WithLogger(ctx, log)
+	ctx = logging.WithCorrelationID(logging.WithLogger(ctx, log), e.CorrelationID)
 	log.Info("task received", logging.Event("task_received"))
 	if _, known := taskQueues[e.TaskType]; known {
 		rep.taskType = e.TaskType

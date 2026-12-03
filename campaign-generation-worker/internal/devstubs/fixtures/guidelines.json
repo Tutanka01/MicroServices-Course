@@ -1,0 +1,90 @@
+{
+  "_comment": "Answers of GET /internal/v1/guidelines/{channel}?version={version} (best-practices, plan §11). Each entry maps a request to its answer. LINKEDIN v9 answers another version on purpose (GUIDELINE_VERSION_MISMATCH). Limits are examples, not the team's values.",
+  "entries": [
+    {
+      "channel": "LINKEDIN",
+      "version": "v2",
+      "answer": {
+        "channel": "LINKEDIN",
+        "version": "v2",
+        "active": true,
+        "rules": [
+          "Open with a hook in the first line.",
+          "Keep paragraphs short: one idea each.",
+          "End with a clear call to action."
+        ],
+        "formatSpecifications": {
+          "POST": { "maxChars": 3000, "minHashtags": 3, "maxHashtags": 5 },
+          "ARTICLE": { "minWords": 600, "maxWords": 1200 }
+        }
+      }
+    },
+    {
+      "channel": "LINKEDIN",
+      "version": "v1",
+      "answer": {
+        "channel": "LINKEDIN",
+        "version": "v1",
+        "active": false,
+        "rules": ["Keep a professional tone."],
+        "formatSpecifications": {
+          "POST": { "maxChars": 1300, "minHashtags": 1, "maxHashtags": 3 },
+          "ARTICLE": { "minWords": 400, "maxWords": 900 }
+        }
+      }
+    },
+    {
+      "channel": "LINKEDIN",
+      "version": "v9",
+      "answer": {
+        "channel": "LINKEDIN",
+        "version": "v2",
+        "active": true,
+        "rules": [],
+        "formatSpecifications": {}
+      }
+    },
+    {
+      "channel": "INSTAGRAM",
+      "version": "v2",
+      "answer": {
+        "channel": "INSTAGRAM",
+        "version": "v2",
+        "active": true,
+        "rules": ["Write for a mobile screen.", "Put the key message in the first sentence."],
+        "formatSpecifications": {
+          "CAPTION": { "maxChars": 2200, "minHashtags": 3, "maxHashtags": 8 },
+          "HASHTAGS": { "minHashtags": 5, "maxHashtags": 10 }
+        }
+      }
+    },
+    {
+      "channel": "TIKTOK",
+      "version": "v2",
+      "answer": {
+        "channel": "TIKTOK",
+        "version": "v2",
+        "active": true,
+        "rules": ["Hook the viewer in the first two seconds.", "Use a casual, energetic tone."],
+        "formatSpecifications": {
+          "VIDEO_SCRIPT": { "maxWords": 250 },
+          "CAPTION": { "maxChars": 300, "minHashtags": 2, "maxHashtags": 5 }
+        }
+      }
+    },
+    {
+      "channel": "WEB",
+      "version": "v2",
+      "answer": {
+        "channel": "WEB",
+        "version": "v2",
+        "active": true,
+        "rules": ["Use descriptive headings.", "Write for search engines and for people."],
+        "formatSpecifications": {
+          "BLOG_ARTICLE": { "minWords": 800, "maxWords": 1500 },
+          "META_DESCRIPTION": { "maxChars": 160 }
+        }
+      }
+    }
+  ]
+}
