@@ -3,7 +3,7 @@
 Outgoing, published by this service:
 - campaign.analysis.requested: Campaign_Analysis_Worker/contracts
 - campaign.generation.requested and campaign.package.requested: campaign-generation-worker/contracts
-- campaign.media.requested: proposed by this service, same shape as the text request
+- campaign.media.task: what MediaGeneration/src/models/messages.py validates
 
 Incoming on campaign.results, from every worker: campaign.task.started, campaign.task.succeeded
 and campaign.task.failed. Any schemaVersion 1.x is accepted and unknown fields are ignored, so a
@@ -116,22 +116,24 @@ class GenerationRequested(Outgoing):
 
 
 class MediaInput(_Model):
-    """Same fields as the text input, plus a ready prompt for the image provider."""
+    """A ready prompt for the image provider, plus the pinned versions and the analysis."""
 
-    channel: Channel
-    asset_kind: Literal["IMAGE"] = "IMAGE"
-    media_type: Literal["IMAGE"] = "IMAGE"  # the media worker produces PNG images only
     prompt: Annotated[str, Field(min_length=1, max_length=MAX_PROMPT_CHARS)]
+    format: Literal["png"] = "png"  # the media worker produces PNG images only
     brand_profile_version: VersionLabel
     guideline_version: VersionLabel
     analysis: BriefSummary
 
 
 class MediaRequested(Outgoing):
-    """Proposed to the Media Generation Worker; mirrors campaign.generation.requested."""
+    """campaign.media.task, in the shape the Media Generation Worker validates: taskType,
+    channel and assetKind at the top level. Its results follow the shared campaign.task.*
+    contract, like every other worker's."""
 
-    message_type: Literal["campaign.media.requested"] = "campaign.media.requested"
+    message_type: Literal["campaign.media.task"] = "campaign.media.task"
     task_type: Literal["MEDIA_GENERATION"] = "MEDIA_GENERATION"
+    channel: Channel
+    asset_kind: Literal["IMAGE"] = "IMAGE"
     input: MediaInput
 
 

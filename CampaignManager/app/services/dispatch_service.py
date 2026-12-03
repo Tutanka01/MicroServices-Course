@@ -173,17 +173,16 @@ def build_message(job: Job, task: Task) -> Outgoing:
         "correlation_id": job.id,  # one id to follow the whole job in every service's logs
     }
     pinned = {
-        "channel": task.channel,
         "brand_profile_version": job.brand_profile_version,
         "guideline_version": (job.guideline_versions or {}).get(task.channel),
         "analysis": analysis,
     }
     if task.task_type == TaskType.MEDIA_GENERATION.value:
         prompt = media_prompt(analysis, task.channel)
-        return MediaRequested(**common, input=MediaInput(**pinned, prompt=prompt))
-    return GenerationRequested(
-        **common, input=GenerationInput(**pinned, asset_kind=task.asset_kind)
-    )
+        media_input = MediaInput(**pinned, prompt=prompt)
+        return MediaRequested(**common, channel=task.channel, input=media_input)
+    text_input = GenerationInput(**pinned, channel=task.channel, asset_kind=task.asset_kind)
+    return GenerationRequested(**common, input=text_input)
 
 
 async def build_package_message(session: AsyncSession, job: Job, task: Task) -> PackageRequested:

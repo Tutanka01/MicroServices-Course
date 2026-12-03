@@ -96,9 +96,12 @@ def test_a_queued_job_starts_and_publishes_every_task() -> None:
     }
 
     _, image = broker.published[2]
-    assert image["messageType"] == "campaign.media.requested"
-    assert image["taskType"] == "MEDIA_GENERATION"
-    assert image["input"]["assetKind"] == image["input"]["mediaType"] == "IMAGE"
+    assert (image["messageType"], image["taskType"]) == ("campaign.media.task", "MEDIA_GENERATION")
+    assert (image["channel"], image["assetKind"], image["input"]["format"]) == (
+        "LINKEDIN",
+        "IMAGE",
+        "png",
+    )
     assert "Launch of product X" in image["input"]["prompt"]
     assert image["input"]["analysis"] == SUMMARY
 

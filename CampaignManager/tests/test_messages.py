@@ -11,6 +11,8 @@ from app.messaging.messages import (
     GenerationInput,
     GenerationRequested,
     InvalidMessageError,
+    MediaInput,
+    MediaRequested,
     PackageAsset,
     PackageInput,
     PackageRequested,
@@ -97,6 +99,31 @@ def test_generation_request_carries_the_frozen_analysis() -> None:
     assert body["input"]["assetKind"] == "BLOG_ARTICLE"
     assert body["input"]["analysis"] == SUMMARY  # unchanged, and no null fields
     assert "briefFileId" not in body["input"]
+
+
+# Required by validate_media_task in MediaGeneration/src/models/messages.py (Laila, PR #33)
+MEDIA_TASK_REQUIRED = {
+    "messageId", "messageType", "schemaVersion", "jobId", "taskId", "campaignId", "companyId",
+    "attempt", "correlationId", "run", "channel", "assetKind", "input", "taskType",
+}  # fmt: skip
+
+
+def test_media_task_has_what_the_media_worker_validates() -> None:
+    media_input = MediaInput(prompt="A bright product photo", brand_profile_version="brand_v3",
+                             guideline_version="v1", analysis=BriefSummary(**SUMMARY))  # fmt: skip
+    body = json.loads(MediaRequested(**HEADER, channel="WEB", input=media_input).to_body())
+
+    # exactly these keys at the top level
+    assert body.keys() == MEDIA_TASK_REQUIRED
+    assert (body["messageType"], body["taskType"]) == ("campaign.media.task", "MEDIA_GENERATION")
+    assert (body["channel"], body["assetKind"], body["attempt"]) == ("WEB", "IMAGE", 1)
+    assert body["input"] == {
+        "prompt": "A bright product photo",
+        "format": "png",
+        "brandProfileVersion": "brand_v3",
+        "guidelineVersion": "v1",
+        "analysis": SUMMARY,
+    }
 
 
 @pytest.mark.parametrize(
