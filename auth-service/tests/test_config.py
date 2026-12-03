@@ -17,3 +17,13 @@ def test_reads_database_path_from_environment(monkeypatch):
     settings = load_settings()
 
     assert settings.database_path == "/data/test.sqlite3"
+
+
+
+
+def test_reads_private_key_path_from_environment(monkeypatch):
+    monkeypatch.setenv("JWT_PRIVATE_KEY_PATH", "/run/secrets/jwt_private.pem")
+
+    settings = load_settings()
+
+    assert settings.jwt_private_key_path == "/run/secrets/jwt_private.pem"
