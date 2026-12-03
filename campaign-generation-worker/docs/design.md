@@ -182,17 +182,32 @@ sequenceDiagram
 ### 4.2 Packaging
 
 1. Read the list of assets of the job from the task. It covers text and media, succeeded or failed.
-2. Download each delivered file and write it into a ZIP. The ZIP is built in a temp file, not in memory.
-3. Name each entry only from the channel and the asset kind (`linkedin/post.md`, `tiktok/video.mp4`).
-4. Add `manifest.json`:
-   - campaign, job and versions,
-   - `delivered[]`,
-   - `missing[]` with the reason of each failure.
-5. Store the ZIP through file-service and publish `task.succeeded`.
+2. Download each delivered file and write it into a ZIP. The ZIP is built in a temp file in `/tmp`, not in memory,
+   and deleted at the end of the attempt.
+3. Name each entry only from the channel, the asset kind and the content type (`linkedin/post.md`,
+   `tiktok/video.mp4`). Allowed types: `text/markdown`, `image/png`, `image/jpeg`, `image/webp`, `video/mp4`.
+   Text is deflated, media are stored as they are.
+4. Add `manifest.json` (the last entry):
+   - campaign (id, name), job, `generatedAt`, `brandProfileVersion`,
+   - `status`: `SUCCEEDED`, `PARTIALLY_SUCCEEDED` or `FAILED` (informative; the campaign-manager decides the job status),
+   - `delivered[]`: path, channel, asset kind, task, guideline version, content type, size,
+   - `missing[]`: channel, asset kind, task, guideline version and the reason (`error {code, message}`, message cut
+     at 500 characters).
+5. Store the ZIP through file-service (`kind=package`, `application/zip`) and publish `task.succeeded` with the
+   `PACKAGE` asset.
 
 Special cases:
 - If every asset failed, the ZIP still contains the manifest (BR10).
-- If a delivered file cannot be found, it is moved to `missing[]`. The package does not fail.
+- A delivered asset is moved to `missing[]` and the package does not fail when its file is gone (`404`,
+  `INPUT_NOT_FOUND`), carries another campaign or task label (`TENANT_MISMATCH`), is announced over 100 MiB
+  (`INPUT_TOO_LARGE`), has a content type outside the list (`UNSUPPORTED_ASSET_KIND`) or is served with another
+  content type than the task declares (`INVALID_MESSAGE`).
+- Any other download problem fails the attempt (retried): file-service down, or bytes that do not match
+  `X-Content-SHA256`.
+- Job membership: file-service does not know jobs, so each file must carry the task's `campaignId` and its own asset
+  `taskId` (ownership headers). An asset that names the package task itself, or two assets with the same `fileId`,
+  make the task invalid.
+- Limits: 50 assets, 100 MiB per asset, 200 MiB per ZIP.
 
 ## 5. Reliability
 

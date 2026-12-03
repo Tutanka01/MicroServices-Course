@@ -72,7 +72,7 @@ func (p *publisher) PublishRetry(ctx context.Context, m task.Message, r task.Ret
 	})
 }
 
-// fileStore adapts client.FileService to task.Files.
+// fileStore adapts client.FileService to task.Files and task.FileSource.
 type fileStore struct{ fs *client.FileService }
 
 func (f fileStore) Upload(ctx context.Context, u task.Upload) (task.StoredFile, error) {
@@ -98,4 +98,16 @@ func (f fileStore) Upload(ctx context.Context, u task.Upload) (task.StoredFile, 
 		SizeBytes:   stored.SizeBytes,
 		SHA256:      stored.SHA256,
 	}, nil
+}
+
+func (f fileStore) Download(ctx context.Context, fileID string, owner task.FileOwner, limit int64) (task.FileContent, error) {
+	c, err := f.fs.Download(ctx, fileID, client.Owner{
+		CompanyID:  owner.CompanyID,
+		CampaignID: owner.CampaignID,
+		TaskID:     owner.TaskID,
+	}, limit)
+	if err != nil {
+		return task.FileContent{}, err
+	}
+	return task.FileContent{Body: c.Body, ContentType: c.ContentType, Size: c.Size, SHA256: c.SHA256}, nil
 }

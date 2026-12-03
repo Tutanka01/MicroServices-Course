@@ -12,6 +12,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/client"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/config"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/devstubs"
 	"github.com/Tutanka01/MicroServices-Course/campaign-generation-worker/internal/domain"
@@ -132,12 +134,18 @@ func launchWorker(t *testing.T, cfg config.Config, conn *amqp.Connection, handle
 // inject puts body in campaign.generation through the retry exchange.
 func inject(t *testing.T, conn *amqp.Connection, body []byte) {
 	t.Helper()
+	injectTo(t, conn, messaging.QueueGeneration, body)
+}
+
+// injectTo puts body in queue through the retry exchange.
+func injectTo(t *testing.T, conn *amqp.Connection, queue string, body []byte) {
+	t.Helper()
 	pub, err := messaging.NewPublisher(conn, 5*time.Second, "integration-test")
 	require.NoError(t, err)
 	defer func() { _ = pub.Close() }()
 	require.NoError(t, pub.Publish(context.Background(), messaging.Publishing{
 		Exchange:   messaging.ExchangeRetry,
-		RoutingKey: messaging.QueueGeneration,
+		RoutingKey: queue,
 		Headers:    map[string]string{messaging.HeaderRetryDelay: "10s"},
 		MessageID:  fmt.Sprintf("msg_it_%d", time.Now().UnixNano()),
 		Body:       body,
@@ -228,6 +236,88 @@ func TestIntegrationTextTaskEndToEnd(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, stored[0].SizeBytes, int64(len(content)))
 	assert.Contains(t, string(content), "#", "a LinkedIn post carries hashtags")
+}
+
+// Step 4.3 end to end: the real worker (dev stubs) packages 3 delivered files,
+// 1 failed asset and 1 delivered asset whose file is gone → a ZIP with 3 files
+// and 2 missing; then a job where every asset failed → a manifest-only ZIP.
+// Needs the campaign.results exchange.
+func TestIntegrationPackageTaskEndToEnd(t *testing.T) {
+	cfg := testConfig(t)
+	conn := dialTest(t, cfg)
+	stub, url := devStubs(t)
+	stubCfg := handlerConfig(t, url)
+	cfg.Services, cfg.LLM.SimControlFile = stubCfg.Services, stubCfg.LLM.SimControlFile
+	startWorker(t, cfg, conn, nil) // nil: the handlers built from the configuration
+
+	files, err := client.NewFileService(url, client.Options{})
+	require.NoError(t, err)
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	store := func(taskID, contentType string, content []byte) string {
+		f, err := files.Upload(t.Context(), client.Upload{
+			CompanyID: "company_001", CampaignID: "cmp_123", TaskID: taskID, Run: 1, Kind: client.FileKindAsset,
+			ContentType: contentType, Body: bytes.NewReader(content), Size: int64(len(content)),
+		})
+		require.NoError(t, err)
+		return f.FileID
+	}
+	post := []byte("# Post\n\nHello.\n")
+	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, 2048)...)
+	mp4 := append([]byte("\x00\x00\x00\x18ftypmp42"), bytes.Repeat([]byte{2}, 4096)...)
+	postID := store("task_it_post_"+suffix, "text/markdown", post)
+	pngID := store("task_it_image_"+suffix, "image/png", png)
+	mp4ID := store("task_it_video_"+suffix, "video/mp4", mp4)
+
+	run := func(taskID string, assets ...map[string]any) (map[string][]byte, task.Manifest) {
+		t.Helper()
+		before, _ := queueStats(t, conn, messaging.QueueResults)
+		injectTo(t, conn, messaging.QueuePackage, packageTask(t, taskID, assets...))
+		require.Eventually(t, func() bool {
+			n, _ := queueStats(t, conn, messaging.QueueResults)
+			return n == before+2
+		}, 20*time.Second, 100*time.Millisecond, "task.started and task.succeeded published")
+		var stored []devstubs.FileInfo
+		for _, f := range stub.Files() {
+			if f.TaskID == taskID {
+				stored = append(stored, f)
+			}
+		}
+		require.Len(t, stored, 1, "one package stored for the task")
+		assert.Equal(t, "package", stored[0].Kind)
+		assert.Equal(t, "application/zip", stored[0].ContentType)
+		data, ok := stub.Content(stored[0].FileID)
+		require.True(t, ok)
+		entries := openPackage(t, data)
+		var m task.Manifest
+		require.NoError(t, json.Unmarshal(entries[task.ManifestName], &m))
+		return entries, m
+	}
+
+	entries, m := run("task_it_package_"+suffix,
+		packageAsset("task_it_post_"+suffix, domain.TaskTypeText, domain.ChannelLinkedIn, domain.KindPost, postID, "text/markdown"),
+		packageAsset("task_it_image_"+suffix, domain.TaskTypeMedia, domain.ChannelLinkedIn, "IMAGE", pngID, "image/png"),
+		packageAsset("task_it_video_"+suffix, domain.TaskTypeMedia, domain.ChannelTikTok, "VIDEO", mp4ID, "video/mp4"),
+		packageAsset("task_it_caption_"+suffix, domain.TaskTypeText, domain.ChannelInstagram, domain.KindCaption, "", ""),
+		packageAsset("task_it_blog_"+suffix, domain.TaskTypeText, domain.ChannelWeb, domain.KindBlogArticle,
+			"file_aaaaaaaaaaaaaaaaaaaaaaaaaa", "text/markdown"), // never stored
+	)
+	assert.Len(t, entries, 4, "3 files and the manifest")
+	assert.Equal(t, post, entries["linkedin/post.md"])
+	assert.Equal(t, png, entries["linkedin/image.png"])
+	assert.Equal(t, mp4, entries["tiktok/video.mp4"])
+	assert.Equal(t, task.PackagePartiallySucceeded, m.Status)
+	assert.Len(t, m.Delivered, 3)
+	require.Len(t, m.Missing, 2)
+	assert.Equal(t, "AI_PROVIDER_TIMEOUT", m.Missing[0].Error.Code)
+	assert.Equal(t, "INPUT_NOT_FOUND", m.Missing[1].Error.Code)
+
+	entries, m = run("task_it_package_failed_"+suffix,
+		packageAsset("task_it_caption_"+suffix, domain.TaskTypeText, domain.ChannelInstagram, domain.KindCaption, "", ""),
+		packageAsset("task_it_video2_"+suffix, domain.TaskTypeMedia, domain.ChannelTikTok, "VIDEO", "", ""),
+	)
+	assert.Len(t, entries, 1, "manifest-only ZIP")
+	assert.Equal(t, task.PackageFailed, m.Status)
+	assert.Len(t, m.Missing, 2)
 }
 
 // attemptRecorder wraps a handler and records the attempt and the time of

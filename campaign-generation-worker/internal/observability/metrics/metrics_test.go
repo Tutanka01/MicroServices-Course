@@ -203,3 +203,14 @@ func TestCircuitBreakerMetrics(t *testing.T) {
 	state.Store(2)
 	assert.Contains(t, scrape(t, m), "gw_circuit_breaker_state 2", "read at each scrape")
 }
+
+func TestPackageSize(t *testing.T) {
+	m := metrics.New(metrics.Build{}, nil)
+	assert.Contains(t, scrape(t, m), "gw_package_size_bytes_count 0")
+	m.PackageStored(5000)
+	body := scrape(t, m)
+	assert.Contains(t, body, "gw_package_size_bytes_count 1")
+	assert.Contains(t, body, `gw_package_size_bytes_bucket{le="4096"} 0`)
+	assert.Contains(t, body, `gw_package_size_bytes_bucket{le="16384"} 1`)
+	assert.InDelta(t, 256<<20, metrics.PackageSizeBuckets[len(metrics.PackageSizeBuckets)-1], 0, "above the 200 MiB limit")
+}

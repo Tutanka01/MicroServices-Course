@@ -43,12 +43,17 @@ const (
 	abandonTimeout = 3 * time.Second
 	// taskLogRetention keeps task log entries 30 days (BR8).
 	taskLogRetention = 30 * 24 * time.Hour
+	// stalePackageAge is the age of a temporary ZIP file swept at startup:
+	// far above the package deadline, so that the files of another worker
+	// sharing the directory (dev runs on one host) are left alone.
+	stalePackageAge = time.Hour
 )
 
 // The metrics observe the processing protocol and the internal HTTP calls.
 var (
-	_ task.Observer   = (*metrics.Metrics)(nil)
-	_ client.Observer = (*metrics.Metrics)(nil)
+	_ task.Observer        = (*metrics.Metrics)(nil)
+	_ client.Observer      = (*metrics.Metrics)(nil)
+	_ task.PackageObserver = (*metrics.Metrics)(nil)
 )
 
 // Options holds what Run does not take from the configuration.
@@ -96,6 +101,11 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, opts Optio
 	defer func() { _ = taskLog.Close() }()
 
 	w := &worker{cfg: cfg, logger: logger, opts: opts, taskLog: taskLog}
+	if n, err := task.SweepTempPackages("", stalePackageAge, time.Now()); err != nil {
+		logger.Warn("cannot sweep the temporary package files", logging.Err(err))
+	} else if n > 0 {
+		logger.Info("temporary package files of an earlier run removed", slog.Int("files", n))
+	}
 	info := buildinfo.Get()
 	w.metrics = metrics.New(metrics.Build{Version: info.Version, GoVersion: info.GoVersion}, w.conn.connected)
 	if w.handlers = opts.Handlers; w.handlers == nil {
@@ -348,11 +358,11 @@ var errNotImplemented = errors.New("not implemented yet")
 // Text generation uses the HTTP clients of best-practices, auth-company and
 // file-service, and the LLM provider of GW_LLM_PROVIDER behind the circuit
 // breaker (D12) and llm.Generator (one call + at most one repair, each bounded
-// by the scaled LLM timeout). Packaging (step 4.3) is not implemented yet: its
-// tasks fail with a non-retryable INTERNAL_ERROR, because a fake success would
-// make the campaign manager believe a file exists.
+// by the scaled LLM timeout). Packaging uses the file-service client, and
+// builds its ZIP in os.TempDir() (/tmp in the container).
 //
-// m receives the metrics of the HTTP calls and of the breaker; nil means none.
+// m receives the metrics of the HTTP calls, of the breaker and of the
+// packages; nil means none.
 func newHandlers(cfg config.Config, logger *slog.Logger, m *metrics.Metrics) (map[domain.TaskType]task.Handler, error) {
 	provider, err := newProvider(cfg, logger)
 	if err != nil {
@@ -360,8 +370,9 @@ func newHandlers(cfg config.Config, logger *slog.Logger, m *metrics.Metrics) (ma
 	}
 	breakerCfg := llm.BreakerConfig{OpenDuration: cfg.BreakerOpenDuration(), Logger: logger}
 	var httpObserver client.Observer // stays a nil interface without metrics
+	var packageObserver task.PackageObserver
 	if m != nil {
-		httpObserver = m
+		httpObserver, packageObserver = m, m
 		breakerCfg.OnStateChange = func(_, to llm.BreakerState) { m.BreakerStateChanged(to.String()) }
 	}
 	breaker := llm.NewBreaker(provider, breakerCfg)
@@ -395,14 +406,11 @@ func newHandlers(cfg config.Config, logger *slog.Logger, m *metrics.Metrics) (ma
 			LLM:        llm.Generator{Provider: breaker, CallTimeout: cfg.LLMTimeout()},
 			Files:      fileStore{files},
 		},
-		domain.TaskTypePackaging: task.HandlerFunc(func(_ context.Context, body []byte) ([]domain.ResultAsset, error) {
-			if _, err := domain.DecodePackageTask(body); err != nil {
-				return nil, err
-			}
-			te := domain.NewError(domain.CodeInternalError, fmt.Errorf("packaging: %w", errNotImplemented))
-			te.Retryable = false
-			return nil, te
-		}),
+		domain.TaskTypePackaging: task.PackageHandler{
+			Files:    fileStore{files},
+			Source:   fileStore{files},
+			Observer: packageObserver,
+		},
 	}, nil
 }
 

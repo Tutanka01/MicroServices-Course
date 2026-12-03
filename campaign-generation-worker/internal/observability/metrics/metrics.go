@@ -5,7 +5,7 @@
 // metric is added in the step that creates the behaviour it measures
 // (implementation plan §8.2): tasks and RabbitMQ (step 1.4), internal HTTP
 // calls (step 2.2), attempts and publish failures (step 3.2), circuit breaker
-// (step 3.3), RabbitMQ reconnections (step 3.4).
+// (step 3.3), RabbitMQ reconnections (step 3.4), package sizes (step 4.3).
 package metrics
 
 import (
@@ -29,6 +29,10 @@ var HTTPDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1,
 // DurationBuckets are the buckets of task durations, in seconds (plan §8.2).
 // They cover the demo (TIME_SCALE=60) and real-world durations.
 var DurationBuckets = []float64{0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 90, 120, 180, 300}
+
+// PackageSizeBuckets are the buckets of gw_package_size_bytes: 4 KiB (a
+// manifest-only ZIP) to 256 MiB (above the 200 MiB limit), ×4 each.
+var PackageSizeBuckets = prometheus.ExponentialBuckets(4<<10, 4, 9)
 
 // AttemptBuckets are the buckets of gw_task_attempts: one per attempt (1 to 4).
 var AttemptBuckets = []float64{1, 2, 3, 4, 5}
@@ -68,6 +72,7 @@ type Metrics struct {
 
 	breakerTransitions *prometheus.CounterVec
 	amqpReconnects     prometheus.Counter
+	packageSize        prometheus.Histogram
 	// breakerState returns the gauge value of the breaker state; nil until
 	// WatchBreaker (0, closed).
 	breakerState atomic.Pointer[func() float64]
@@ -119,6 +124,11 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 			Name: "gw_circuit_breaker_transitions_total",
 			Help: "State changes of the LLM circuit breaker, by new state.",
 		}, []string{"to"}),
+		packageSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "gw_package_size_bytes",
+			Help:    "Size of the campaign packages stored, in bytes.",
+			Buckets: PackageSizeBuckets,
+		}),
 	}
 
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -148,7 +158,8 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	})
 
 	reg.MustRegister(m.tasks, m.duration, m.inFlight, m.attempts, m.publishFailures,
-		m.httpRequests, m.httpDuration, m.breakerTransitions, m.amqpReconnects, buildInfo, connected, breakerState)
+		m.httpRequests, m.httpDuration, m.breakerTransitions, m.amqpReconnects, m.packageSize,
+		buildInfo, connected, breakerState)
 
 	// Export the series of every task type from the start (at 0), so that
 	// dashboards and rate() see them before the first task.
@@ -165,6 +176,9 @@ func New(build Build, amqpConnected func() bool) *Metrics {
 	}
 	return m
 }
+
+// PackageStored records the size of a package stored (task.PackageObserver).
+func (m *Metrics) PackageStored(sizeBytes int64) { m.packageSize.Observe(float64(sizeBytes)) }
 
 // AMQPReconnected counts a successful reconnection to RabbitMQ.
 func (m *Metrics) AMQPReconnected() { m.amqpReconnects.Inc() }

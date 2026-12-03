@@ -14,9 +14,10 @@ The generation worker has two jobs, and no public API:
 > Status: text generation works end to end with the simulated LLM provider (`GW_LLM_PROVIDER=simulated`): profile and
 > guideline from auth-company and best-practices, prompt, generation with one repair, Markdown stored in file-service,
 > `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
-> dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection, bounded graceful shutdown). Not yet: packaging
-> (valid package tasks fail with `INTERNAL_ERROR`, not retried) and the OpenAI provider (`GW_LLM_PROVIDER=openai`
-> stops the worker at startup).
+> dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection, bounded graceful shutdown). Packaging works
+> end to end too: the delivered files are downloaded from file-service into a ZIP with its `manifest.json`, stored as
+> a `package` (see "Packaging" below). Not yet: the OpenAI provider (`GW_LLM_PROVIDER=openai` stops the worker at
+> startup).
 
 ## Requirements
 
@@ -134,9 +135,29 @@ published after the restart is processed.
 | `gw_circuit_breaker_transitions_total` | counter: breaker state changes | `to` (`closed`, `open`, `half-open`) |
 | `gw_http_client_requests_total` | counter: calls to internal services | `dependency` (`best-practices`, `auth-company`, `file-service`), `code_class` (`2xx`, `4xx`, `5xx`, `error` when no answer) |
 | `gw_http_client_duration_seconds` | histogram: time until the response headers (buckets 5 ms to 20 s) | `dependency` |
+| `gw_package_size_bytes` | histogram: size of the packages stored (buckets 4 KiB to 256 MiB, ×4) | none |
 
 `task_type` is `TEXT_GENERATION`, `PACKAGING` or `unknown` (an undecodable message). No label ever holds a company or
 task ID. Each metric is added in the step that creates the behaviour it measures.
+
+## Packaging
+
+A `campaign.package` task lists every asset of the job. The worker builds `package_<campaignId>_<jobId>.zip`:
+
+- one entry per delivered asset, named from the channel, the asset kind and the content type only
+  (`linkedin/post.md`, `linkedin/image.png`, `tiktok/video.mp4`; a second asset with the same name gets `_2`);
+  text is deflated, media are stored as they are;
+- `manifest.json` (last entry): campaign, job, `generatedAt`, `brandProfileVersion`, `status`
+  (`SUCCEEDED`, `PARTIALLY_SUCCEEDED`, `FAILED`; informative only), `delivered[]` (path, channel, kind, task,
+  guideline version, content type, size) and `missing[]` (with the error reported for the asset, message cut at 500
+  characters). When every asset failed, the ZIP holds the manifest only.
+
+Each file is downloaded with `companyId` and must carry the task's campaign and its own asset task in
+`X-Campaign-Id` / `X-Task-Id`. A delivered file that is gone (`404`), carries other labels, is announced over 100 MiB
+or is served with another content type than declared is left out and listed in `missing[]`; the package still
+succeeds. Any other failure (file-service down, bytes not matching `X-Content-SHA256`) fails the attempt, which is
+retried with a new ZIP. The ZIP is written to a temporary file in `/tmp` (the container's tmpfs, 256 MiB; package
+limit 200 MiB), deleted when the attempt ends; files older than one hour left by a crash are removed at startup.
 
 ## Stopping
 
