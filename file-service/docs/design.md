@@ -86,17 +86,17 @@ Same envelope as the campaign-manager (SAD §3.3):
 
 | HTTP | `error.code` | When | Retry? |
 |---|---|---|---|
-| 400 | `VALIDATION_ERROR` | missing/invalid parameter or label, unknown `kind`, bad ID, `run` < 1, missing `Content-Type`, empty file | no |
+| 400 | `VALIDATION_ERROR` | missing/invalid parameter or label, unknown `kind`, bad ID, `run` < 1, missing `Content-Type`, empty file, body shorter than `Content-Length` | no |
 | 400 | `CHECKSUM_MISMATCH` | `X-Content-SHA256` given and different from the received bytes | yes (resend) |
 | 401 | `INVALID_TOKEN` | missing, expired, forged JWT or download token — one answer for all | no |
 | 403 | `INSUFFICIENT_ROLE` | `platform_admin` on company files (BR9) | no |
 | 404 | `RESOURCE_NOT_FOUND` | unknown file, **file of another company**, file not `AVAILABLE`; internal route reached through Traefik | no |
 | 409 | `CONFLICT` | same idempotency key currently being uploaded elsewhere | **yes**, with backoff |
 | 411 | `LENGTH_REQUIRED` | upload without `Content-Length` (chunked) | no |
-| 413 | `FILE_TOO_LARGE` | `Content-Length` or actual body above the limit of the kind | no |
+| 413 | `FILE_TOO_LARGE` | `Content-Length` above the limit of the kind, refused before any byte is read (the service never reads more than `Content-Length`) | no |
 | 415 | `UNSUPPORTED_FILE_TYPE` | type not allowed for the kind, or bytes do not match it | no |
 | 500 | `INTERNAL_ERROR` | anything else; generic message | yes (bounded) |
-| 503 | `SERVICE_UNAVAILABLE` | MinIO or SQLite down; header `Retry-After: 5` | **yes** |
+| 503 | `SERVICE_UNAVAILABLE` | MinIO or SQLite down, or upload not finished within 60 s; header `Retry-After: 5` | **yes** |
 
 Rules: branch on `error.code`, never on `message`. Messages never contain bucket names, object
 keys, SQL or stack traces. `401` responses also carry `WWW-Authenticate: Bearer`. An unknown route
@@ -105,6 +105,16 @@ same envelope. Three answers come from Go's `net/http` itself, with a plain-text
 `X-Correlation-ID`: `416` (bad `Range`), `431` (headers over 16 KiB) and the `400` of a request
 that is not valid HTTP. A failure after the first bytes of a download cannot change the status:
 the connection is aborted, so the client sees a broken transfer.
+
+Limits worth knowing:
+- A download is cut after **10 minutes** (write deadline), so that a client that stops reading does
+  not hold a connection for ever. It supports `Range`: a slow client resumes where it stopped.
+- An upload over 16 MiB is sent to MinIO in parts and uses up to 16 MiB of memory while it runs.
+- A deletion does not stop an upload in flight for the same key: that upload ends with `409`. If its
+  caller then sends the file again, or sends it after the deletion, a new file is created that nobody
+  references; it is removed by the 30-day retention or by the deletion of its campaign. The
+  campaign-manager should compensate a task only once the task is final, and a worker must stop
+  uploading for a run that has a final result.
 
 ## 5. Upload flow and idempotency (D3, D6)
 

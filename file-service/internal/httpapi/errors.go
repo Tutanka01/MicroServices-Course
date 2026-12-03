@@ -59,6 +59,15 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		e, status = domain.ErrInternal, http.StatusInternalServerError
 	}
 
+	// The handler may not have read the request body. net/http would then read
+	// it (up to 256 KiB) before sending the answer, without any deadline: a
+	// client that announces a body and sends nothing would hold the connection
+	// and its goroutine for ever. Closing the connection after the answer
+	// skips that read.
+	if r.ContentLength != 0 {
+		w.Header().Set("Connection", "close")
+	}
+
 	logger := logging.FromContext(r.Context())
 	switch status {
 	case http.StatusUnauthorized:

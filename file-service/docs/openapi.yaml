@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: Brightfield File Service
-  version: 0.2.0
+  version: 1.0.0
   summary: Stores, streams and deletes the files of every Brightfield company (IFiles).
   description: |
     The File Service is the only component that touches the object storage (SAD ADR-06).
@@ -1000,7 +1000,7 @@ components:
             badId:
               $ref: '#/components/examples/ErrValidationCompanyId'
     UploadBadRequest:
-      description: Invalid parameter or labels (`VALIDATION_ERROR`), empty file, or `X-Content-SHA256` different from the received bytes (`CHECKSUM_MISMATCH`, nothing stored).
+      description: Invalid parameter or labels, empty file or body shorter than `Content-Length` (`VALIDATION_ERROR`), or `X-Content-SHA256` different from the received bytes (`CHECKSUM_MISMATCH`, nothing stored).
       headers:
         X-Correlation-ID:
           $ref: '#/components/headers/XCorrelationId'
@@ -1094,7 +1094,7 @@ components:
             lengthRequired:
               $ref: '#/components/examples/ErrLengthRequired'
     FileTooLarge:
-      description: '`Content-Length` or actual body above the limit of the kind (`FILE_TOO_LARGE`).'
+      description: '`Content-Length` above the limit of the kind (`FILE_TOO_LARGE`). Refused before any byte is read; the service never reads more than `Content-Length` bytes.'
       headers:
         X-Correlation-ID:
           $ref: '#/components/headers/XCorrelationId'
@@ -1170,7 +1170,7 @@ components:
             internal:
               $ref: '#/components/examples/ErrInternal'
     ServiceUnavailable:
-      description: MinIO or SQLite unavailable (`SERVICE_UNAVAILABLE`). Retryable after `Retry-After` seconds; nothing was stored.
+      description: MinIO or SQLite unavailable, or an upload that did not finish within the 60 s upload deadline (`SERVICE_UNAVAILABLE`). Retryable after `Retry-After` seconds; nothing was stored.
       headers:
         X-Correlation-ID:
           $ref: '#/components/headers/XCorrelationId'

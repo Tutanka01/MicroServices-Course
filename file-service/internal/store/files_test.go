@@ -487,6 +487,12 @@ func TestConditionalTransitions(t *testing.T) {
 		{"DeletePending", domain.StatusPending, "", func(s *store.Store, f domain.File) (bool, error) {
 			return s.DeletePending(ctx, f)
 		}},
+		{"AbandonPending", domain.StatusPending, domain.StatusDeleting, func(s *store.Store, f domain.File) (bool, error) {
+			return s.AbandonPending(ctx, f, t0)
+		}},
+		{"ReopenDeletion", domain.StatusDeleted, domain.StatusDeleting, func(s *store.Store, f domain.File) (bool, error) {
+			return s.ReopenDeletion(ctx, f.CompanyID, f.ID, t0)
+		}},
 		{"MarkDeleted", domain.StatusDeleting, domain.StatusDeleted, func(s *store.Store, f domain.File) (bool, error) {
 			return s.MarkDeleted(ctx, f.CompanyID, f.ID)
 		}},
@@ -540,7 +546,33 @@ func TestMarkAvailableIsFencedByCreatedAt(t *testing.T) {
 	if ok, err := s.DeletePending(context.Background(), other); err != nil || ok {
 		t.Errorf("DeletePending of another attempt: ok=%v err=%v, want false", ok, err)
 	}
+	if ok, err := s.AbandonPending(context.Background(), other, t0); err != nil || ok {
+		t.Errorf("AbandonPending of another attempt: ok=%v err=%v, want false", ok, err)
+	}
 	wantStatus(t, s, f, domain.StatusPending)
+}
+
+// An abandoned attempt frees its task key at once and is left to the janitor.
+func TestAbandonPending(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	f := insert(t, s, newAsset("cmp_a", "task_1", 1, t0))
+	at := t0.Add(time.Minute)
+
+	if ok, err := s.AbandonPending(ctx, f, at); err != nil || !ok {
+		t.Fatalf("AbandonPending: ok=%v err=%v", ok, err)
+	}
+
+	got := mustGetAny(t, s, f)
+	checkDeleting(t, []domain.File{got}, domain.ReasonAbandoned, at)
+	if _, found, err := s.FindLiveByTaskKey(ctx, "cmp_a", "task_1", 1, domain.KindAsset); err != nil || found {
+		t.Errorf("task key still live: found=%v err=%v", found, err)
+	}
+	listed, err := s.ListDeleting(ctx, at.Add(time.Second), 10)
+	if err != nil || len(listed) != 1 || listed[0].ID != f.ID {
+		t.Errorf("ListDeleting = %v, err=%v, want the abandoned file", ids(listed), err)
+	}
+	insert(t, s, newAsset("cmp_a", "task_1", 1, at)) // the key can be used again
 }
 
 // --- Deletion ---

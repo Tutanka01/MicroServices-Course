@@ -162,6 +162,19 @@ func (s *Store) DeletePending(ctx context.Context, f domain.File) (bool, error) 
 		f.ID, f.CompanyID, string(domain.StatusPending), formatTime(f.CreatedAt))
 }
 
+// AbandonPending moves the PENDING row of the upload attempt f to DELETING
+// (reason ABANDONED, DeletedAt = now). The upload uses it instead of
+// DeletePending when it could not remove its own object: the task key is free
+// at once, and the janitor removes the object later like any other DELETING
+// file. It reports false if the row is no longer the PENDING row of this attempt.
+func (s *Store) AbandonPending(ctx context.Context, f domain.File, now time.Time) (bool, error) {
+	return s.change(ctx, "abandon pending", `UPDATE files
+		SET status = ?, delete_reason = ?, deleted_at = ?
+		WHERE id = ? AND company_id = ? AND status = ? AND created_at = ?`,
+		string(domain.StatusDeleting), string(domain.ReasonAbandoned), formatTime(now),
+		f.ID, f.CompanyID, string(domain.StatusPending), formatTime(f.CreatedAt))
+}
+
 // --- Reads ---
 
 // Get returns the AVAILABLE file fileID of companyID. Any other case (unknown
@@ -229,6 +242,17 @@ func (s *Store) MarkDeleted(ctx context.Context, companyID, fileID string) (bool
 	return s.change(ctx, "mark deleted", `UPDATE files SET status = ?
 		WHERE id = ? AND company_id = ? AND status = ?`,
 		string(domain.StatusDeleted), fileID, companyID, string(domain.StatusDeleting))
+}
+
+// ReopenDeletion moves a DELETED file back to DELETING (DeletedAt = now), so
+// that the janitor removes its object again. An upload uses it when it finds
+// that its row was deleted while its bytes were coming in, and it could not
+// remove the object it has just written: without it, nothing would ever lead
+// to that object. It reports false if the file is not DELETED.
+func (s *Store) ReopenDeletion(ctx context.Context, companyID, fileID string, now time.Time) (bool, error) {
+	return s.change(ctx, "reopen deletion", `UPDATE files SET status = ?, deleted_at = ?
+		WHERE id = ? AND company_id = ? AND status = ?`,
+		string(domain.StatusDeleting), formatTime(now), fileID, companyID, string(domain.StatusDeleted))
 }
 
 // --- Janitor (§5.4) ---

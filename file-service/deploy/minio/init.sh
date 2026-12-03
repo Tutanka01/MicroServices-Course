@@ -6,7 +6,8 @@
 #   2. default bucket encryption SSE-S3 (objects written without the header are
 #      encrypted too)
 #   3. user file-service with a policy limited to s3:GetObject, s3:PutObject,
-#      s3:DeleteObject and s3:ListBucket on that bucket
+#      s3:DeleteObject, s3:AbortMultipartUpload and s3:ListBucket on that bucket
+#      (abort: a failed upload over 16 MiB must not leave its parts behind)
 #
 # Secrets come from the environment and are never printed. Do not add `set -x`.
 set -eu
@@ -44,7 +45,7 @@ cat >"$policy_file" <<EOF
     },
     {
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
       "Resource": ["arn:aws:s3:::$bucket/*"]
     }
   ]

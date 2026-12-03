@@ -1,5 +1,10 @@
-# Local development stack of the File Service: MinIO and its one-shot setup.
-# Start with `make dev-up`, stop with `make dev-down`.
+# Local development stack of the File Service.
+#
+#   make dev-up       MinIO and its one-shot setup (enough for `make run-dev`
+#                     and `make test-integration`)
+#   make dev-service  the same, plus two replicas of the service in containers
+#                     behind a Traefik gateway (compose profile "service")
+#   make dev-down     stop everything
 #
 # Secrets are read from deploy/minio/dev.env, generated locally and git-ignored
 # (`make dev-env`, see deploy/minio/README.md). Ports are bound to localhost only.
@@ -51,5 +56,87 @@ services:
       - ./deploy/minio/init.sh:/deploy/init.sh:ro
     restart: "no"
 
+  # Two replicas sharing the SQLite file (SAD Table 11, ADR-03). Same settings
+  # as deploy/compose.file-service.yml, with the demo durations (D17).
+  file-service:
+    profiles: [service]
+    build:
+      context: .
+      args:
+        VERSION: ${FS_VERSION:-dev}
+        COMMIT: ${FS_COMMIT:-unknown}
+    image: ${FS_IMAGE:-file-service:dev}
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      FS_MINIO_ENDPOINT: minio:9000
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?run make dev-env}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?run make dev-env}
+      FS_DOWNLOAD_TOKEN_SECRET: ${FS_DOWNLOAD_TOKEN_SECRET:?run make dev-env}
+      FS_JWT_PUBLIC_KEY_PATH: /run/keys/jwt_public.pem
+      FS_LOG_LEVEL: ${FS_LOG_LEVEL:-info}
+      FS_RETENTION: 12h
+      FS_JANITOR_INTERVAL: 1m
+      FS_PENDING_TIMEOUT: 2m
+    volumes:
+      - file-db:/data
+      # Dev key pair standing in for the auth service (`make dev-keys`).
+      - ./data/dev/jwt_public.pem:/run/keys/jwt_public.pem:ro
+    # Dev only: the internal routes of each replica on localhost, for the smoke
+    # script and for a generation-worker running on the host. In the team stack
+    # the service publishes no port at all.
+    ports:
+      - "127.0.0.1:${FS_DEV_SERVICE_PORTS:-18081-18082}:8080"
+    tmpfs:
+      - /tmp:size=64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 30s # the service waits up to 25 s for transfers in flight
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      # Only the public prefix is routed: /internal/*, /health/* and /metrics
+      # are not reachable through the gateway (D12).
+      traefik.http.routers.file-service.rule: PathPrefix(`/api/v1/files`)
+      traefik.http.routers.file-service.entrypoints: web
+      # A request sent to a replica that has just died is tried once more on
+      # the other one (connection errors only, never on an HTTP answer).
+      traefik.http.routers.file-service.middlewares: file-service-retry
+      traefik.http.middlewares.file-service-retry.retry.attempts: "2"
+      traefik.http.services.file-service.loadbalancer.server.port: "8080"
+      traefik.http.services.file-service.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.file-service.loadbalancer.healthcheck.interval: 5s
+      traefik.http.services.file-service.loadbalancer.healthcheck.timeout: 3s
+
+  # Minimal gateway, to check the routing rule and the load balancing locally.
+  # The real one belongs to the api-gateway owner.
+  gateway:
+    profiles: [service]
+    # v3.6: the Docker provider of older releases (v3.1 included) cannot talk
+    # to Docker Engine 29 and silently finds no container.
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      # A killed replica does not refuse connections, it stops answering: with
+      # the default dial timeout (30 s) the retry below would come too late.
+      - --serversTransport.forwardingTimeouts.dialTimeout=2s
+      - --ping=true
+    ports:
+      - "127.0.0.1:${FS_DEV_GATEWAY_PORT:-8088}:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   minio-data:
+  file-db:

@@ -6,8 +6,10 @@
 1. creates the bucket `brightfield-files`;
 2. sets its default encryption to SSE-S3 (an object written without the SSE header is still encrypted, D13);
 3. creates the user `file-service` with the policy `file-service-rw`: only `s3:GetObject`, `s3:PutObject`,
-   `s3:DeleteObject` on `brightfield-files/*` and `s3:ListBucket` on `brightfield-files` (D14). The service
-   never gets the root credentials and never creates its bucket;
+   `s3:DeleteObject`, `s3:AbortMultipartUpload` on `brightfield-files/*` and `s3:ListBucket` on
+   `brightfield-files` (D14). The service never gets the root credentials and never creates its bucket.
+   `s3:AbortMultipartUpload` lets a failed upload over 16 MiB (sent in parts) discard its parts at once;
+   MinIO also drops incomplete uploads by itself after 24 h, which covers a crash of the service;
 4. dev only: creates an empty bucket `brightfield-other`, used by the integration tests to check that the
    `file-service` user cannot touch another bucket.
 

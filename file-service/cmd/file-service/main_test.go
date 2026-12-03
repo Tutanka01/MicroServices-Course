@@ -3,9 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,9 +28,10 @@ func setValidEnv(t *testing.T) {
 	for k, v := range map[string]string{
 		"FS_HTTP_ADDR":             "127.0.0.1:0",
 		"FS_LOG_LEVEL":             "info",
+		"FS_DB_PATH":               filepath.Join(t.TempDir(), "file.db"),
 		"FS_MINIO_ACCESS_KEY":      "file-service",
 		"FS_MINIO_SECRET_KEY":      fakeSecretKey,
-		"FS_JWT_PUBLIC_KEY_PATH":   "/run/secrets/jwt-public.pem",
+		"FS_JWT_PUBLIC_KEY_PATH":   writePublicKey(t),
 		"FS_DOWNLOAD_TOKEN_SECRET": fakeTokenSecret,
 	} {
 		t.Setenv(k, v)
@@ -31,6 +39,29 @@ func setValidEnv(t *testing.T) {
 	// serve installs its logger as the default one: restore it afterwards.
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
+}
+
+// testKey is generated once: the tests never use a committed key.
+var testKey = sync.OnceValue(func() *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
+
+// writePublicKey writes the public key of the fake auth service as a PEM file.
+func writePublicKey(t *testing.T) string {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(&testKey().PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "jwt_public.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestRunCommands(t *testing.T) {
@@ -135,6 +166,25 @@ func TestRunStartsAndStops(t *testing.T) {
 		if strings.Contains(logs, secret) {
 			t.Errorf("logs reveal a secret:\n%s", logs)
 		}
+	}
+}
+
+// A service that cannot verify tokens must not start.
+func TestRunPublicKeyError(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("FS_JWT_PUBLIC_KEY_PATH", filepath.Join(t.TempDir(), "absent.pem"))
+	var stdout, stderr bytes.Buffer
+
+	code := run(t.Context(), []string{"run"}, &stdout, &stderr)
+
+	if code != exitError {
+		t.Errorf("exit code = %d, want %d", code, exitError)
+	}
+	if !strings.Contains(stdout.String(), `"msg":"cannot load the JWT public key"`) {
+		t.Errorf("logs = %s, want a public key error", stdout.String())
+	}
+	if strings.Contains(stdout.String(), `"msg":"http server listening"`) {
+		t.Error("the server started without a public key")
 	}
 }
 

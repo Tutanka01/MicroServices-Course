@@ -11,35 +11,51 @@ import (
 
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/domain"
 	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/logging"
+	"github.com/Tutanka01/MicroServices-Course/file-service/internal/observability/metrics"
 )
 
 // routeUnmatched is the route logged for requests that match no pattern, so
 // that the route stays a small, fixed set of values.
 const routeUnmatched = "unmatched"
 
-// accessLog writes one line per request: method, route pattern, status and
-// duration. It never logs the query string (it can hold a download token) nor
-// any header.
-func accessLog(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w}
+// accessLog writes one line per request (method, route pattern, status and
+// duration) and records the same in the metrics. It never logs the query
+// string (it can hold a download token) nor any header.
+//
+// Successful probes and scrapes are logged at debug level only: they come
+// every few seconds from each replica's healthcheck and from Prometheus.
+func accessLog(m *metrics.Metrics) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			sw := &statusWriter{ResponseWriter: w}
 
-		// Deferred: an aborted response (http.ErrAbortHandler) is logged too.
-		defer func() {
-			level := slog.LevelInfo
-			if sw.Status() >= http.StatusInternalServerError {
-				level = slog.LevelError
-			}
-			logging.FromContext(r.Context()).LogAttrs(r.Context(), level, "http request",
-				slog.String(logging.KeyMethod, r.Method),
-				slog.String(logging.KeyRoute, route(r)),
-				slog.Int(logging.KeyStatus, sw.Status()),
-				slog.Int64(logging.KeyDurationMs, time.Since(start).Milliseconds()),
-			)
-		}()
-		next.ServeHTTP(sw, r)
-	})
+			// Deferred: an aborted response (http.ErrAbortHandler) is logged too.
+			defer func() {
+				route, status, took := route(r), sw.Status(), time.Since(start)
+				level := slog.LevelInfo
+				switch {
+				case status >= http.StatusInternalServerError:
+					level = slog.LevelError
+				case status < http.StatusBadRequest && isProbe(route):
+					level = slog.LevelDebug
+				}
+				logging.FromContext(r.Context()).LogAttrs(r.Context(), level, "http request",
+					slog.String(logging.KeyMethod, r.Method),
+					slog.String(logging.KeyRoute, route),
+					slog.Int(logging.KeyStatus, status),
+					slog.Int64(logging.KeyDurationMs, took.Milliseconds()),
+				)
+				m.HTTPRequest(route, r.Method, status, took)
+			}()
+			next.ServeHTTP(sw, r)
+		})
+	}
+}
+
+// isProbe reports whether route is called by machines on a timer.
+func isProbe(route string) bool {
+	return route == LivePath || route == ReadyPath || route == MetricsPath
 }
 
 // route returns the path of the matched pattern ("/health/live"), never the

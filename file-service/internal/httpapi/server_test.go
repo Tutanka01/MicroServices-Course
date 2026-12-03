@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,35 @@ func TestServeReportsListenerFailure(t *testing.T) {
 
 	if err == nil {
 		t.Error("Serve() on a closed listener should fail")
+	}
+}
+
+// The process can wait for the handlers that Shutdown gave up on.
+func TestInFlightWaitsForHandlers(t *testing.T) {
+	var inFlight InFlight
+	release := make(chan struct{})
+	started := make(chan struct{})
+	h := inFlight.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}))
+
+	if !inFlight.Wait(time.Second) {
+		t.Fatal("Wait with no request must return at once")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	}()
+	<-started
+
+	if inFlight.Wait(20 * time.Millisecond) {
+		t.Error("Wait returned true while a handler was running")
+	}
+	close(release)
+	<-done
+	if !inFlight.Wait(time.Second) {
+		t.Error("Wait returned false after the handler finished")
 	}
 }
