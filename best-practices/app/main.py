@@ -6,10 +6,20 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.auth import MARKETING_USER, PLATFORM_ADMIN, CurrentUser, require_roles
 from app.config import load_settings
-from app.db import get_active_versions, get_guideline, init_db, list_changes, list_versions, publish_version
+from app.db import (
+    database_is_ready,
+    get_active_versions,
+    get_guideline,
+    init_db,
+    list_changes,
+    list_versions,
+    publish_version,
+)
 from app.errors import ApiError, register_error_handlers
 from app.internal import internal_only
 from app.models import (
@@ -22,6 +32,7 @@ from app.models import (
     GuidelineResponse,
     VersionSummary,
 )
+from app.observability import VERSIONS_PUBLISHED, add_observability, log_event, setup_logging
 from app.poller import poll_forever
 from app.seed import seed_initial_guidelines
 
@@ -36,6 +47,7 @@ VersionQuery = Annotated[
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs once when the service starts (before yield) and when it stops (after yield)."""
+    setup_logging()
     settings = load_settings()
     init_db(settings.database_path)
     seed_initial_guidelines(settings.database_path)
@@ -45,9 +57,11 @@ async def lifespan(app: FastAPI):
         poller = asyncio.create_task(
             poll_forever(settings.database_path, settings.sources_path, settings.poll_interval_seconds)
         )
+    log_event("service_started", pollerEnabled=settings.poller_enabled)
     yield
     if poller is not None:
         poller.cancel()
+    log_event("service_stopped")
 
 
 app = FastAPI(
@@ -57,12 +71,30 @@ app = FastAPI(
     lifespan=lifespan,
 )
 register_error_handlers(app)
+add_observability(app)
 
 
 @app.get("/health/live", tags=["operations"])
 def health_live() -> dict:
     """Liveness check: answers while the process is running."""
     return {"status": "UP"}
+
+
+@app.get("/health/ready", tags=["operations"])
+def health_ready() -> JSONResponse:
+    """Readiness check: 200 only when the database can be read and written, else 503."""
+    settings = load_settings()
+    database = "UP" if database_is_ready(settings.database_path) else "DOWN"
+    return JSONResponse(
+        status_code=200 if database == "UP" else 503,
+        content={"status": database, "checks": {"database": database}},
+    )
+
+
+@app.get("/metrics", tags=["operations"], dependencies=[Depends(internal_only)])
+def metrics() -> Response:
+    """Prometheus metrics (requests, times, poller checks...). Read by Prometheus on the backend network."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 def find_guideline(channel: Channel, version: str | None) -> GuidelineResponse:
@@ -154,6 +186,8 @@ def publish_guideline(
     row = publish_version(
         settings.database_path, channel.value, json.dumps(body.rules), json.dumps(specs), body.changeNote, user.user_id
     )
+    VERSIONS_PUBLISHED.labels(channel.value).inc()
+    log_event("guideline_published", channel=channel.value, version=row["version"], userId=user.user_id)
     return to_guideline_response(row)
 
 

@@ -1,5 +1,6 @@
 """Access to the SQLite database of the service (knowledge_db)."""
 
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -214,3 +215,16 @@ def list_changes(database_path: str, status: str | None = None) -> list[sqlite3.
         ).fetchall()
     finally:
         connection.close()
+
+
+def database_is_ready(database_path: str) -> bool:
+    """True when the database can be read and its file can be written."""
+    try:
+        connection = connect(database_path)
+        try:
+            connection.execute("SELECT 1 FROM guideline_versions LIMIT 1").fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        return False
+    return os.access(database_path, os.W_OK)
