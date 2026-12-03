@@ -55,6 +55,8 @@ func (a *api) routes(mux *http.ServeMux) {
 
 	// Internal routes: backend network only, never routed by Traefik (D12).
 	mux.Handle("POST /internal/v1/files", a.internalOnly(a.storeFile))
+	mux.Handle("GET /internal/v1/files/{fileId}", a.internalOnly(a.fileReference))
+	mux.Handle("GET /internal/v1/files/{fileId}/content", a.internalOnly(a.fileContent)) // GET also matches HEAD
 }
 
 // withMiddlewares wraps h, outermost first: correlation ID (needed by the

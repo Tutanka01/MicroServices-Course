@@ -45,6 +45,7 @@ type Repository interface {
 	MarkAvailable(ctx context.Context, f domain.File, now time.Time) (bool, error)
 	DeletePending(ctx context.Context, f domain.File) (bool, error)
 	AbandonPending(ctx context.Context, f domain.File, now time.Time) (bool, error)
+	Get(ctx context.Context, companyID, fileID string) (domain.File, error)
 }
 
 // Options configures a Service.
