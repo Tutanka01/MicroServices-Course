@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     rabbitmq_url: str = "amqp://localhost:5672/"
     rabbitmq_connect_timeout_s: float = Field(default=5.0, gt=0)
     rabbitmq_reconnect_interval_s: float = Field(default=2.0, gt=0)
+    rabbitmq_publish_timeout_s: float = Field(default=5.0, gt=0)  # wait for the broker ack
 
     # Internal services (Docker Compose DNS names, port 8080)
     auth_base_url: str = "http://auth-company:8080"

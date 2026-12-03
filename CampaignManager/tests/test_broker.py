@@ -33,8 +33,8 @@ class FakeConnection:
         self.closed = False
         self.channel_ = FakeChannel(missing)
 
-    async def channel(self, publisher_confirms: bool = True):
-        self.confirms = publisher_confirms
+    async def channel(self, publisher_confirms: bool = True, on_return_raises: bool = False):
+        self.confirms = publisher_confirms and on_return_raises
         return self.channel_
 
     async def close(self) -> None:

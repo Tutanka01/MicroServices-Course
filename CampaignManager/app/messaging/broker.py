@@ -55,7 +55,9 @@ class Broker:
             client_properties={"connection_name": "campaign-manager"},
         )
         try:
-            channel = await connection.channel(publisher_confirms=True)
+            # on_return_raises: a mandatory message that no queue takes raises instead of
+            # resolving like a confirmed one.
+            channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
             for name in QUEUES:
                 await channel.declare_queue(name, passive=True)
         except BaseException:
