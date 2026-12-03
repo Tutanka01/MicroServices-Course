@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     rabbitmq_connect_timeout_s: float = Field(default=5.0, gt=0)
     rabbitmq_reconnect_interval_s: float = Field(default=2.0, gt=0)
     rabbitmq_publish_timeout_s: float = Field(default=5.0, gt=0)  # wait for the broker ack
+    rabbitmq_prefetch_count: int = Field(default=10, ge=1)  # unacked results per replica
 
     # Internal services (Docker Compose DNS names, port 8080)
     auth_base_url: str = "http://auth-company:8080"

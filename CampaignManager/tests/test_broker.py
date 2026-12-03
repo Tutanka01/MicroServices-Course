@@ -12,10 +12,22 @@ from app.messaging.broker import QUEUES, Broker
 URL = "amqp://campaign-manager:secret@rabbitmq:5672/"
 
 
+class FakeQueue:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.callback = None
+
+    async def consume(self, callback) -> None:
+        self.callback = callback
+
+
 class FakeChannel:
-    def __init__(self, missing: set[str]) -> None:
+    def __init__(self, missing: set[str], confirms: bool) -> None:
         self.missing = missing
+        self.confirms = confirms
         self.declared: list[tuple[str, bool]] = []
+        self.queues: list[FakeQueue] = []
+        self.prefetch = None
         self.is_closed = False
 
     async def declare_queue(self, name: str, passive: bool = False):
@@ -23,19 +35,32 @@ class FakeChannel:
         if name in self.missing:
             self.is_closed = True  # a failed passive declare closes the channel (404)
             raise aio_pika.exceptions.ChannelNotFoundEntity(name)
+        self.queues.append(FakeQueue(name))
+        return self.queues[-1]
+
+    async def set_qos(self, prefetch_count: int) -> None:
+        self.prefetch = prefetch_count
 
 
 class FakeConnection:
     def __init__(self, missing: set[str]) -> None:
         self.connected = asyncio.Event()
         self.connected.set()
-        self.confirms = None
         self.closed = False
-        self.channel_ = FakeChannel(missing)
+        self.missing = missing
+        self.channels: list[FakeChannel] = []
+
+    @property
+    def channel_(self) -> FakeChannel:
+        return self.channels[0]
+
+    @property
+    def confirms(self) -> bool:
+        return self.channel_.confirms
 
     async def channel(self, publisher_confirms: bool = True, on_return_raises: bool = False):
-        self.confirms = publisher_confirms and on_return_raises
-        return self.channel_
+        self.channels.append(FakeChannel(self.missing, publisher_confirms and on_return_raises))
+        return self.channels[-1]
 
     async def close(self) -> None:
         self.closed = True
@@ -78,6 +103,28 @@ def test_connect_checks_every_queue_passively_on_a_confirmed_channel(broker_fact
     assert connection.channel_.declared == [(name, True) for name in QUEUES]
     assert state["kwargs"]["timeout"] == 1
     assert broker.is_ready()
+
+
+def test_consumes_results_on_a_second_channel(broker_factory) -> None:
+    state = broker_factory()
+    broker = _broker()
+
+    async def callback(message) -> None:
+        pass
+
+    broker.set_consumer("campaign.results", callback, prefetch_count=7)
+    asyncio.run(broker.connect())
+
+    publish_channel, consume_channel = state["connections"][0].channels
+    assert publish_channel.confirms is True
+    assert consume_channel.confirms is False
+    assert consume_channel.prefetch == 7
+    assert consume_channel.declared == [("campaign.results", True)]
+    assert consume_channel.queues[0].callback is callback
+    assert broker.is_ready()
+
+    consume_channel.is_closed = True
+    assert not broker.is_ready()
 
 
 def test_a_missing_queue_fails_and_closes_the_connection(broker_factory) -> None:

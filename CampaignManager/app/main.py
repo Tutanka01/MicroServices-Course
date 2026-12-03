@@ -24,7 +24,9 @@ from app.core.logging import configure_logging
 from app.core.metrics import MetricsMiddleware
 from app.core.security import load_public_key
 from app.db.database import create_engine, db_ready_check, init_db
-from app.messaging.broker import Broker
+from app.messaging.broker import RESULTS_QUEUE, Broker
+from app.messaging.consumer import ResultConsumer
+from app.services import analysis_service
 
 API_PREFIX = "/api/v1"
 
@@ -83,6 +85,10 @@ def _start_broker(app: FastAPI, settings: Settings, stop: asyncio.Event) -> Brok
         settings.rabbitmq_connect_timeout_s,
         settings.rabbitmq_reconnect_interval_s,
     )
+    consumer = ResultConsumer(
+        app.state.sessionmaker, {analysis_service.TASK_TYPE: analysis_service.apply_result}
+    )
+    broker.set_consumer(RESULTS_QUEUE, consumer.on_message, settings.rabbitmq_prefetch_count)
     health.add_readiness_check(app, "rabbitmq", broker.ready_check)
     app.state.broker_task = asyncio.create_task(broker.connect_until_ready(stop))
     return broker

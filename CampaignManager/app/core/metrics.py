@@ -23,6 +23,12 @@ JOBS_CREATED = Counter("jobs_created_total", "Generation jobs created.")
 IDEMPOTENT_REPLAYS = Counter(
     "idempotent_replays_total", "POST /generate answered from a stored Idempotency-Key."
 )
+RESULTS_CONSUMED = Counter(
+    "results_consumed_total",
+    "Events read from campaign.results, by outcome "
+    "(applied, duplicate, invalid, unhandled, requeued).",
+    ["outcome"],
+)
 JOBS_BY_STATUS = Gauge("jobs", "Jobs per status, all companies, read at scrape time.", ["status"])
 
 UNMATCHED_ROUTE = "unmatched"

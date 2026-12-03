@@ -9,15 +9,32 @@ are always 1; the analysis worker retries by itself.
 import uuid
 
 import structlog
+from pydantic import ValidationError
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFoundError
-from app.db.models import Brief
+from app.db.models import Brief, Campaign, utcnow
+from app.domain.enums import AnalysisStatus, CampaignStatus
 from app.messaging.broker import ANALYSIS_QUEUE, Broker
-from app.messaging.messages import AnalysisInput, AnalysisRequested
+from app.messaging.messages import (
+    STARTED,
+    SUCCEEDED,
+    AnalysisInput,
+    AnalysisRequested,
+    BriefSummary,
+    ResultEvent,
+)
 from app.messaging.publisher import publish
 from app.services import campaign_service
 from app.services.generation_service import latest_brief
+
+TASK_TYPE = "BRIEF_ANALYSIS"
+WAITING = (AnalysisStatus.PENDING.value, AnalysisStatus.ANALYSING.value)
+# Shown when the worker's output is unusable; the worker's own messages are already user-safe.
+ANALYSIS_FAILED_MESSAGE = "The brief could not be analysed. Upload it again or try another file."
+
+log = structlog.get_logger()
 
 
 def current_correlation_id() -> str:
@@ -38,6 +55,63 @@ async def request_analysis(broker: Broker | None, brief: Brief, timeout_s: float
         input=AnalysisInput(brief_file_id=brief.file_id),
     )
     await publish(broker, ANALYSIS_QUEUE, message, timeout_s)
+
+
+async def apply_result(session: AsyncSession, event: ResultEvent) -> None:
+    """Record a BRIEF_ANALYSIS result on its brief, and on the campaign if it is the latest.
+
+    Only a brief still waiting (PENDING or ANALYSING) changes, so a late or repeated result
+    never overwrites a final state. The caller commits.
+    """
+    if event.message_type == STARTED:
+        return  # nothing to record: the brief is ANALYSING since the request was acked
+    brief = await session.scalar(
+        select(Brief).where(
+            Brief.id == event.task_id,
+            Brief.company_id == event.company_id,  # BR1: the event cannot cross tenants
+            Brief.campaign_id == event.campaign_id,
+        )
+    )
+    if brief is None:  # the upload was rolled back after the request was acked
+        log.warning("analysis_result_for_unknown_brief", brief_id=event.task_id)
+        return
+    if brief.analysis_status not in WAITING:
+        log.info("analysis_result_ignored", brief_id=brief.id, status=brief.analysis_status)
+        return
+
+    summary = _summary(event) if event.message_type == SUCCEEDED else None
+    if summary is not None:
+        brief.analysis_status = AnalysisStatus.ANALYSED.value
+        brief.analysis_summary = summary
+        brief.analysed_at = event.occurred_at
+        campaign_status = CampaignStatus.ANALYSED
+    else:
+        brief.analysis_status = AnalysisStatus.FAILED.value
+        brief.analysis_error = event.error.message if event.error else ANALYSIS_FAILED_MESSAGE
+        campaign_status = CampaignStatus.ANALYSIS_FAILED
+
+    latest = await latest_brief(session, brief.campaign_id, brief.company_id)
+    if latest is not None and latest.id == brief.id:  # an older brief never moves the campaign
+        await session.execute(
+            update(Campaign)
+            .where(
+                Campaign.id == brief.campaign_id,
+                Campaign.company_id == brief.company_id,
+                Campaign.status == CampaignStatus.BRIEF_UPLOADED.value,
+            )
+            .values(status=campaign_status.value, updated_at=utcnow())
+        )
+
+
+def _summary(event: ResultEvent) -> dict | None:
+    """output.summary in contract form (camelCase, no nulls), or None when it is invalid."""
+    try:
+        summary = BriefSummary.model_validate((event.output or {}).get("summary"))
+    except ValidationError as error:
+        fields = sorted({".".join(map(str, item["loc"])) for item in error.errors()})
+        log.warning("analysis_output_invalid", brief_id=event.task_id, fields=fields)
+        return None
+    return summary.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 async def get_analysis(session: AsyncSession, campaign_id: str, company_id: str) -> Brief:

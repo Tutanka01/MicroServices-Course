@@ -5,15 +5,19 @@ queue, and the campaign-manager user has configure permission ^$. This service n
 anything; it only checks with passive declarations that the queues it uses exist.
 
 Messages are published through the default exchange (routing key = queue name) on a channel
-with publisher confirms. Results arrive on the campaign.results queue.
+with publisher confirms. Results are consumed from the campaign.results queue on a second
+channel; with two replicas, each result goes to one of them.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import aio_pika
 import structlog
-from aio_pika.abc import AbstractRobustChannel, AbstractRobustConnection
+from aio_pika.abc import AbstractIncomingMessage, AbstractRobustChannel, AbstractRobustConnection
 from yarl import URL
+
+Callback = Callable[[AbstractIncomingMessage], Awaitable[None]]
 
 ANALYSIS_QUEUE = "campaign.analysis"
 GENERATION_QUEUE = "campaign.generation"
@@ -39,6 +43,8 @@ class Broker:
         self._reconnect_interval_s = reconnect_interval_s
         self._connection: AbstractRobustConnection | None = None
         self.channel: AbstractRobustChannel | None = None
+        self._consumer: tuple[str, Callback, int] | None = None
+        self._consume_channel: AbstractRobustChannel | None = None
 
     @property
     def host(self) -> str:
@@ -60,10 +66,23 @@ class Broker:
             channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
             for name in QUEUES:
                 await channel.declare_queue(name, passive=True)
+            consume_channel = None
+            if self._consumer is not None:
+                # Its own channel, so a slow handler never delays a publish confirm.
+                queue_name, callback, prefetch_count = self._consumer
+                consume_channel = await connection.channel(publisher_confirms=False)
+                await consume_channel.set_qos(prefetch_count=prefetch_count)
+                queue = await consume_channel.declare_queue(queue_name, passive=True)
+                await queue.consume(callback)
         except BaseException:
             await connection.close()
             raise
         self._connection, self.channel = connection, channel
+        self._consume_channel = consume_channel
+
+    def set_consumer(self, queue: str, callback: Callback, prefetch_count: int) -> None:
+        """Consume `queue` with `callback` (manual ack) on every connect. Call before connect()."""
+        self._consumer = (queue, callback, prefetch_count)
 
     async def connect_until_ready(self, stop: asyncio.Event) -> None:
         """Retry connect() with backoff until it succeeds or `stop` is set.
@@ -93,6 +112,7 @@ class Broker:
             and self._connection.connected.is_set()
             and self.channel is not None
             and not self.channel.is_closed
+            and (self._consume_channel is None or not self._consume_channel.is_closed)
         )
 
     async def ready_check(self) -> bool:
@@ -101,4 +121,4 @@ class Broker:
     async def close(self) -> None:
         if self._connection is not None:
             await self._connection.close()
-        self._connection, self.channel = None, None
+        self._connection, self.channel, self._consume_channel = None, None, None
