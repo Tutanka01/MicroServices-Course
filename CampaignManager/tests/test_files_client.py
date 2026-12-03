@@ -6,7 +6,10 @@ import pytest
 import structlog
 from fastapi.testclient import TestClient
 
+from app.clients.auth import AuthClient
+from app.clients.base import InternalServiceError
 from app.clients.files import DownloadLink, FilesClient, FileServiceError, StoredFile
+from app.clients.guidelines import GuidelinesClient
 from app.core.errors import (
     FileTooLargeError,
     NotFoundError,
@@ -110,7 +113,7 @@ def test_unreachable_file_service_is_a_503() -> None:
         (409, ServiceUnavailableError),
         (413, FileTooLargeError),
         (415, UnsupportedFileTypeError),
-        (400, FileServiceError),
+        (400, InternalServiceError),
         (500, ServiceUnavailableError),
     ],
 )
@@ -159,7 +162,9 @@ def test_delete_task_files_always_sends_the_run() -> None:
     }
 
 
-def test_app_opens_the_files_client() -> None:
+def test_app_opens_the_internal_clients() -> None:
     app = create_app()
     with TestClient(app):
         assert isinstance(app.state.files_client, FilesClient)
+        assert isinstance(app.state.auth_client, AuthClient)
+        assert isinstance(app.state.guidelines_client, GuidelinesClient)

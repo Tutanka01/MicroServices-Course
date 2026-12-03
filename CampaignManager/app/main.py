@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
 from app.api import briefs, campaigns, health
+from app.clients.auth import AuthClient
 from app.clients.files import FilesClient
+from app.clients.guidelines import GuidelinesClient
 from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
@@ -42,17 +44,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # expire_on_commit=False: reading an attribute after commit must not trigger a lazy load.
     app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     health.add_readiness_check(app, "database", db_ready_check(engine))
-    # No readiness check on the File Service: if it is down, uploads answer 503 (ADR-10).
+    # No readiness check on the other services: if one is down, its calls answer 503 (ADR-10).
+    timeouts = (settings.http_connect_timeout_s, settings.http_read_timeout_s)
     app.state.files_client = FilesClient(
-        settings.files_base_url,
-        settings.http_connect_timeout_s,
-        settings.http_read_timeout_s,
-        settings.upload_read_timeout_s,
+        settings.files_base_url, *timeouts, settings.upload_read_timeout_s
     )
+    app.state.auth_client = AuthClient(settings.auth_base_url, *timeouts)
+    app.state.guidelines_client = GuidelinesClient(settings.guidelines_base_url, *timeouts)
     try:
         yield
     finally:
-        await app.state.files_client.aclose()
+        for name in ("files_client", "auth_client", "guidelines_client"):
+            await getattr(app.state, name).aclose()
         await engine.dispose()
 
 
