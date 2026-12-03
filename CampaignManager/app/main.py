@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
 from app.api import campaigns, health
+from app.clients.files import FilesClient
 from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.errors import register_error_handlers
@@ -41,9 +42,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # expire_on_commit=False: reading an attribute after commit must not trigger a lazy load.
     app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     health.add_readiness_check(app, "database", db_ready_check(engine))
+    # No readiness check on the File Service: if it is down, uploads answer 503 (ADR-10).
+    app.state.files_client = FilesClient(
+        settings.files_base_url,
+        settings.http_connect_timeout_s,
+        settings.http_read_timeout_s,
+        settings.upload_read_timeout_s,
+    )
     try:
         yield
     finally:
+        await app.state.files_client.aclose()
         await engine.dispose()
 
 
