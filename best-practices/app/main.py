@@ -1,5 +1,6 @@
 """Best Practices Service - entry point of the FastAPI application."""
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -8,17 +9,20 @@ from fastapi import Depends, FastAPI, Query
 
 from app.auth import MARKETING_USER, PLATFORM_ADMIN, CurrentUser, require_roles
 from app.config import load_settings
-from app.db import get_active_versions, get_guideline, init_db, list_versions, publish_version
+from app.db import get_active_versions, get_guideline, init_db, list_changes, list_versions, publish_version
 from app.errors import ApiError, register_error_handlers
 from app.internal import internal_only
 from app.models import (
     CHANNEL_ASSETS,
     ActiveVersion,
     Channel,
+    ChangeStatus,
+    DetectedChange,
     GuidelinePublish,
     GuidelineResponse,
     VersionSummary,
 )
+from app.poller import poll_forever
 from app.seed import seed_initial_guidelines
 
 # A version is "v" followed by a number that does not start with 0: v1, v2, v10...
@@ -35,7 +39,15 @@ async def lifespan(app: FastAPI):
     settings = load_settings()
     init_db(settings.database_path)
     seed_initial_guidelines(settings.database_path)
+    poller = None
+    if settings.poller_enabled:
+        # Runs in the background next to the API (one replica only: architecture document, Table 11)
+        poller = asyncio.create_task(
+            poll_forever(settings.database_path, settings.sources_path, settings.poll_interval_seconds)
+        )
     yield
+    if poller is not None:
+        poller.cancel()
 
 
 app = FastAPI(
@@ -143,3 +155,27 @@ def publish_guideline(
         settings.database_path, channel.value, json.dumps(body.rules), json.dumps(specs), body.changeNote, user.user_id
     )
     return to_guideline_response(row)
+
+
+@app.get(
+    "/api/v1/admin/guidelines/changes",
+    tags=["admin"],
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_roles(PLATFORM_ADMIN))],
+)
+def read_detected_changes(status: ChangeStatus | None = None) -> list[DetectedChange]:
+    """Changes the poller found in the public sources, newest first (platform_admin only)."""
+    settings = load_settings()
+    return [
+        DetectedChange(
+            id=row["id"],
+            channel=row["channel"],
+            sourceUrl=row["source_url"],
+            oldHash=row["old_hash"],
+            newHash=row["new_hash"],
+            detectedAt=row["detected_at"],
+            status=row["status"],
+            reviewedInVersion=row["reviewed_in_version"],
+        )
+        for row in list_changes(settings.database_path, status.value if status else None)
+    ]

@@ -17,3 +17,25 @@ def test_reads_database_path_from_environment(monkeypatch):
     settings = load_settings()
 
     assert settings.database_path == "/data/test.sqlite3"
+
+def test_poller_defaults(monkeypatch):
+    for name in ("SOURCES_PATH", "POLL_INTERVAL_SECONDS", "POLLER_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = load_settings()
+
+    assert settings.sources_path == "config/sources.local.json"
+    assert settings.poll_interval_seconds == 1440
+    assert settings.poller_enabled is True
+
+
+def test_poller_settings_from_environment(monkeypatch):
+    monkeypatch.setenv("SOURCES_PATH", "/app/config/sources.json")
+    monkeypatch.setenv("POLL_INTERVAL_SECONDS", "0")  # too small: raised to 1 second
+    monkeypatch.setenv("POLLER_ENABLED", "false")
+
+    settings = load_settings()
+
+    assert settings.sources_path == "/app/config/sources.json"
+    assert settings.poll_interval_seconds == 1
+    assert settings.poller_enabled is False

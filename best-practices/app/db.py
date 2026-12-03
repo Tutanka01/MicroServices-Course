@@ -23,7 +23,33 @@ CREATE TABLE IF NOT EXISTS guideline_versions (
 -- Exactly one active version per channel: the database itself refuses a second one
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_version_per_channel
     ON guideline_versions (channel) WHERE is_active = 1;
+
+-- Last thing the poller saw at each public source (one row per URL)
+CREATE TABLE IF NOT EXISTS source_snapshots (
+    url             TEXT PRIMARY KEY,
+    channel         TEXT NOT NULL,
+    content_hash    TEXT,               -- NULL until the source answers once
+    last_checked_at TEXT NOT NULL,
+    last_status     TEXT NOT NULL CHECK (last_status IN ('OK', 'ERROR'))
+);
+
+-- A source changed: the admin must read it and decide if a new version is needed
+CREATE TABLE IF NOT EXISTS detected_changes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel             TEXT NOT NULL,
+    source_url          TEXT NOT NULL,
+    old_hash            TEXT NOT NULL,
+    new_hash            TEXT NOT NULL,
+    detected_at         TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'REVIEWED')),
+    reviewed_in_version TEXT
+);
 """
+
+
+def now_utc() -> str:
+    """The current time in UTC, as text: 2026-12-03T10:15:00+00:00."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def connect(database_path: str) -> sqlite3.Connection:
@@ -119,8 +145,14 @@ def publish_version(
                     format_specifications,
                     change_note,
                     published_by,
-                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    now_utc(),
                 ),
+            )
+            # The admin has seen the source changes of this channel: they are now reviewed
+            connection.execute(
+                "UPDATE detected_changes SET status = 'REVIEWED', reviewed_in_version = ? "
+                "WHERE channel = ? AND status = 'PENDING'",
+                (f"v{number}", channel),
             )
             connection.execute("COMMIT")
         except Exception:
@@ -129,5 +161,56 @@ def publish_version(
         return connection.execute(
             "SELECT * FROM guideline_versions WHERE channel = ? AND version_number = ?", (channel, number)
         ).fetchone()
+    finally:
+        connection.close()
+
+
+def save_source_check(database_path: str, channel: str, url: str, content_hash: str | None) -> bool:
+    """Save what the poller saw at one source. content_hash=None means the source did not answer.
+
+    Returns True when the content changed since last time (a new PENDING change was recorded).
+    The first visit is only the starting point: it is never a change.
+    """
+    connection = connect(database_path)
+    connection.isolation_level = None
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            row = connection.execute("SELECT content_hash FROM source_snapshots WHERE url = ?", (url,)).fetchone()
+            old_hash = row["content_hash"] if row else None
+            checked_at = now_utc()
+            changed = content_hash is not None and old_hash is not None and content_hash != old_hash
+            if changed:
+                connection.execute(
+                    "INSERT INTO detected_changes (channel, source_url, old_hash, new_hash, detected_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (channel, url, old_hash, content_hash, checked_at),
+                )
+            # On error we keep the last good hash, so the next good answer is compared with it
+            connection.execute(
+                "INSERT INTO source_snapshots (url, channel, content_hash, last_checked_at, last_status) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (url) DO UPDATE SET channel = excluded.channel, "
+                "content_hash = excluded.content_hash, last_checked_at = excluded.last_checked_at, "
+                "last_status = excluded.last_status",
+                (url, channel, content_hash or old_hash, checked_at, "OK" if content_hash else "ERROR"),
+            )
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        return changed
+    finally:
+        connection.close()
+
+
+def list_changes(database_path: str, status: str | None = None) -> list[sqlite3.Row]:
+    """The changes found by the poller, newest first. status = PENDING, REVIEWED or None for all."""
+    connection = connect(database_path)
+    try:
+        if status is None:
+            return connection.execute("SELECT * FROM detected_changes ORDER BY id DESC").fetchall()
+        return connection.execute(
+            "SELECT * FROM detected_changes WHERE status = ? ORDER BY id DESC", (status,)
+        ).fetchall()
     finally:
         connection.close()

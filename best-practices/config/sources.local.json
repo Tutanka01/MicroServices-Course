@@ -1,0 +1,6 @@
+{
+  "LINKEDIN": ["http://localhost:8000/linkedin.html"],
+  "INSTAGRAM": ["http://localhost:8000/instagram.html"],
+  "TIKTOK": ["http://localhost:8000/tiktok.html"],
+  "WEB": ["http://localhost:8000/web.html"]
+}

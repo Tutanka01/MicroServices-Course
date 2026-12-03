@@ -18,3 +18,5 @@ data/
 # Not needed to run the service
 tests/
 .git
+# Simulated pages are served by their own container, not by this service
+mock_sources/
