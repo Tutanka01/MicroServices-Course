@@ -3,7 +3,7 @@
 Tasks are only stored here; publishing them to RabbitMQ comes with the dispatcher.
 """
 
-from sqlalchemy import select
+from sqlalchemy import literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.auth import AuthClient
@@ -11,7 +11,7 @@ from app.clients.guidelines import GuidelinesClient
 from app.core.errors import ConflictError, NotFoundError
 from app.db.models import Brief, Campaign, Job, Task
 from app.domain.asset_plan import build_plan
-from app.domain.enums import AnalysisStatus, JobStatus, TaskStatus
+from app.domain.enums import AnalysisStatus, JobStatus, TaskStatus, TaskType
 
 
 async def latest_brief(session: AsyncSession, campaign_id: str, company_id: str) -> Brief | None:
@@ -85,3 +85,27 @@ async def create_job(
     session.add_all(tasks)
     await session.flush()
     return job, tasks
+
+
+async def get_job(
+    session: AsyncSession, campaign_id: str, job_id: str, company_id: str
+) -> tuple[Job, list[Task]]:
+    """Job and its tasks. Unknown, wrong campaign and other company all look the same (S1)."""
+    job = await session.scalar(
+        select(Job).where(
+            Job.id == job_id, Job.campaign_id == campaign_id, Job.company_id == company_id
+        )
+    )
+    if job is None:
+        raise NotFoundError("Job not found.")
+    tasks = await session.scalars(
+        select(Task)
+        .where(Task.job_id == job.id, Task.company_id == company_id)
+        .order_by(literal_column("tasks.rowid"))  # plan order: tasks are inserted in order
+    )
+    return job, list(tasks)
+
+
+def is_asset(task: Task) -> bool:
+    """Packaging is not an asset: it is not counted in the progress."""
+    return task.task_type != TaskType.PACKAGING

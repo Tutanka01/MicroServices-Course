@@ -1,5 +1,6 @@
-"""Generation job endpoints (FR8, BR3, BR5, Idempotency-Key)."""
+"""Generation job endpoints (FR8, FR10, BR3, BR5, Idempotency-Key)."""
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -9,11 +10,48 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
+from app.db.models import Task
+from app.domain.enums import TaskStatus
 from app.services import campaign_service, generation_service, idempotency
 
 router = APIRouter(prefix="/campaigns", tags=["jobs"])
 
 MARKETING_USER = require_role("marketing_user")
+
+
+class TaskError(BaseModel):
+    code: str | None
+    message: str | None
+
+
+class TaskOut(BaseModel):
+    taskId: str
+    taskType: str
+    channel: str | None
+    assetKind: str | None
+    status: str
+    attempt: int
+    run: int
+    error: TaskError | None
+
+
+class Progress(BaseModel):
+    total: int
+    succeeded: int
+    failed: int
+    pending: int
+
+
+class JobOut(BaseModel):
+    jobId: str
+    campaignId: str
+    status: str
+    includeMedia: bool
+    progress: Progress
+    tasks: list[TaskOut]
+    createdAt: datetime
+    startedAt: datetime | None
+    finishedAt: datetime | None
 
 
 class GenerateRequest(BaseModel):
@@ -71,3 +109,49 @@ async def generate(
             raise
         return JobAccepted(**stored)
     return accepted
+
+
+def _task_out(task: Task) -> TaskOut:
+    error = None
+    if task.error_code or task.error_message:
+        error = TaskError(code=task.error_code, message=task.error_message)
+    return TaskOut(
+        taskId=task.id,
+        taskType=task.task_type,
+        channel=task.channel,
+        assetKind=task.asset_kind,
+        status=task.status,
+        attempt=task.attempt,
+        run=task.run,
+        error=error,
+    )
+
+
+@router.get("/{campaign_id}/jobs/{job_id}")
+async def get_job(
+    campaign_id: str,
+    job_id: str,
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> JobOut:
+    # Local reads only, no call to other services (P1: p95 < 500 ms).
+    job, tasks = await generation_service.get_job(session, campaign_id, job_id, user.company_id)
+    statuses = [t.status for t in tasks if generation_service.is_asset(t)]
+    succeeded = statuses.count(TaskStatus.SUCCEEDED)
+    failed = statuses.count(TaskStatus.FAILED)
+    return JobOut(
+        jobId=job.id,
+        campaignId=job.campaign_id,
+        status=job.status,
+        includeMedia=job.include_media,
+        progress=Progress(
+            total=len(statuses),
+            succeeded=succeeded,
+            failed=failed,
+            pending=len(statuses) - succeeded - failed,
+        ),
+        tasks=[_task_out(t) for t in tasks],
+        createdAt=job.created_at,
+        startedAt=job.started_at,
+        finishedAt=job.finished_at,
+    )
