@@ -163,6 +163,14 @@ func (h TextHandler) Handle(ctx context.Context, body []byte) ([]domain.ResultAs
 		Kind:        in.AssetKind,
 		ContentType: contentType,
 		SizeBytes:   stored.SizeBytes,
+		Generation: &domain.Generation{
+			Provider:              gen.Provider,
+			Model:                 gen.Model,
+			PromptTemplateVersion: llm.PromptTemplateVersion,
+			InputTokens:           gen.Usage.InputTokens,
+			OutputTokens:          gen.Usage.OutputTokens,
+			LLMCalls:              gen.Calls,
+		},
 	}}, nil
 }
 

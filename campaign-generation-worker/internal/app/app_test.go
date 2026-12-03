@@ -338,11 +338,19 @@ func TestPackageHandlerRefusesInvalidTasks(t *testing.T) {
 	assert.False(t, te.Retryable)
 }
 
-func TestOpenAIProviderNotAvailableYet(t *testing.T) {
+func TestOpenAIProviderWired(t *testing.T) {
 	cfg := handlerConfig(t, "http://file-service:8080")
 	cfg.LLM.Provider = config.ProviderOpenAI
-	_, err := newHandlers(cfg, quietLogger, nil)
-	require.ErrorIs(t, err, errNotImplemented)
+	_, err := newProvider(cfg, quietLogger)
+	require.Error(t, err, "no key, no model")
+
+	cfg.OpenAI.APIKey, cfg.OpenAI.Model = "sk-test-not-a-key", "gpt-test" // gitleaks:allow (fake key)
+	p, err := newProvider(cfg, quietLogger)
+	require.NoError(t, err)
+	assert.Equal(t, "openai", p.Name())
+	handlers, err := newHandlers(cfg, quietLogger, nil)
+	require.NoError(t, err)
+	assert.Len(t, handlers, 2)
 }
 
 // The file kinds of task and client are the same strings.

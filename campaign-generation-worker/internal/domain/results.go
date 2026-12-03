@@ -51,6 +51,25 @@ type ResultAsset struct {
 	Kind        AssetKind `json:"kind"`
 	ContentType string    `json:"contentType"`
 	SizeBytes   int64     `json:"sizeBytes"`
+	// Generation describes how a text asset was generated; nil for a package.
+	// Optional field of schema 1.x, ignored by the campaign manager (it takes
+	// the BR5 versions from the task it sent).
+	Generation *Generation `json:"generation,omitempty"`
+}
+
+// Generation is the metadata of a generated text asset: never a prompt, a
+// brief field or generated text.
+type Generation struct {
+	// Provider is "openai" or "simulated".
+	Provider string `json:"provider"`
+	// Model is the model that answered the last call, as reported by it.
+	Model                 string `json:"model"`
+	PromptTemplateVersion string `json:"promptTemplateVersion"`
+	// InputTokens and OutputTokens sum every LLM call of the attempt.
+	InputTokens  int `json:"inputTokens"`
+	OutputTokens int `json:"outputTokens"`
+	// LLMCalls is 1, or 2 when a repair call was needed.
+	LLMCalls int `json:"llmCalls"`
 }
 
 // ResultError describes why a task failed. Message is the constant message of

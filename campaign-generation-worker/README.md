@@ -16,8 +16,8 @@ The generation worker has two jobs, and no public API:
 > `task.succeeded` on `campaign.results`, through the processing protocol (task log, confirmed results, retries,
 > dead-lettering, circuit breaker with deferrals, RabbitMQ reconnection, bounded graceful shutdown). Packaging works
 > end to end too: the delivered files are downloaded from file-service into a ZIP with its `manifest.json`, stored as
-> a `package` (see "Packaging" below). Not yet: the OpenAI provider (`GW_LLM_PROVIDER=openai` stops the worker at
-> startup).
+> a `package` (see "Packaging" below). The OpenAI provider (`GW_LLM_PROVIDER=openai`) is written and tested against a
+> fake OpenAI server only: it has not been run against the real API yet (see "OpenAI" below).
 
 ## Requirements
 
@@ -87,6 +87,7 @@ The worker reads environment variables only. Every variable starts with `GW_`, e
 | `GW_SIM_CONTROL_FILE` | `/data/sim-control.json` | Runtime control of the simulator |
 | `OPENAI_API_KEY` | required with `openai` | OpenAI API key |
 | `GW_OPENAI_MODEL` | required with `openai` | OpenAI model name |
+| `GW_OPENAI_TEMPERATURE` | (unset) | Optional, `0` to `2`; unset leaves the model default (some reasoning models refuse it) |
 | `GW_TEXT_TASK_DEADLINE` | `10m` | One text attempt, end to end (scaled) |
 | `GW_TEXT_TASK_DEADLINE_MIN` | `30s` | Floor of the scaled text deadline |
 | `GW_PACKAGE_TASK_DEADLINE` | `120s` | One packaging attempt (not scaled) |
@@ -139,6 +140,29 @@ published after the restart is processed.
 
 `task_type` is `TEXT_GENERATION`, `PACKAGING` or `unknown` (an undecodable message). No label ever holds a company or
 task ID. Each metric is added in the step that creates the behaviour it measures.
+
+## OpenAI
+
+With `GW_LLM_PROVIDER=openai` the worker calls the Chat Completions API of `https://api.openai.com/v1` (fixed:
+`OPENAI_BASE_URL` is ignored) with the official Go SDK (`openai-go/v3`):
+
+- Structured Outputs with a strict JSON Schema (`title`, `body`, `hashtags`, `callToAction`, `sections`, `scenes`);
+- `store=false`, `n=1`, `max_completion_tokens` per asset kind, no tools;
+- no SDK retries (the processing protocol retries, behind the circuit breaker); each request is bounded by the scaled
+  LLM timeout; redirects are not followed; answers are capped at 1 MiB.
+
+| OpenAI answer | Error code |
+|---|---|
+| `refusal` set, or `finish_reason=content_filter` | `AI_CONTENT_REFUSED` |
+| `finish_reason=length`, or content that is not the JSON object | one repair call, then `OUTPUT_CONSTRAINT_VIOLATION` |
+| `429` | `AI_PROVIDER_RATE_LIMITED` (the next retry waits at least `Retry-After`) |
+| `429` with `insufficient_quota`, `400`, `401`, `403`, `404`, `422` | `AI_PROVIDER_REJECTED` (not retried) |
+| `408`, `409`, `5xx`, connection error | `AI_PROVIDER_UNAVAILABLE` |
+| timeout | `AI_PROVIDER_TIMEOUT` |
+
+The provider's error message is never kept (it may quote the key). Each text asset of a `task.succeeded` carries a
+`generation` object: provider, model that answered, prompt template version, tokens and LLM calls (never a prompt or
+text). Use a project key with a spend limit. The SDK also reads `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` if they are set.
 
 ## Packaging
 

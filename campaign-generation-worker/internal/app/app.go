@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -350,9 +349,6 @@ func handleDelivery(ctx context.Context, proc *task.Processor, d amqp.Delivery, 
 	})
 }
 
-// errNotImplemented ends tasks whose handler does not exist yet.
-var errNotImplemented = errors.New("not implemented yet")
-
 // newHandlers builds the task handlers from the configuration.
 //
 // Text generation uses the HTTP clients of best-practices, auth-company and
@@ -420,7 +416,12 @@ func newProvider(cfg config.Config, logger *slog.Logger) (llm.Provider, error) {
 	case config.ProviderSimulated:
 		return llm.NewSimulator(cfg.LLM.SimControlFile, llm.WithSimLogger(logger)), nil
 	case config.ProviderOpenAI:
-		return nil, fmt.Errorf("GW_LLM_PROVIDER=%s: %w (step 5.2)", cfg.LLM.Provider, errNotImplemented)
+		return llm.NewOpenAI(llm.OpenAIConfig{
+			APIKey:         cfg.OpenAI.APIKey.Reveal(),
+			Model:          cfg.OpenAI.Model,
+			Temperature:    cfg.OpenAI.Temperature,
+			RequestTimeout: cfg.LLMTimeout(),
+		})
 	default:
 		return nil, fmt.Errorf("unknown GW_LLM_PROVIDER %q", cfg.LLM.Provider)
 	}

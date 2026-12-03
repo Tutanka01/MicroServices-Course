@@ -204,6 +204,9 @@ func TestTextHandlerSuccess(t *testing.T) {
 
 	assert.Equal(t, []domain.ResultAsset{{
 		FileID: "file_1", Kind: domain.KindPost, ContentType: "text/markdown", SizeBytes: int64(len(body)),
+		Generation: &domain.Generation{
+			Provider: "fake", Model: "fake-1", PromptTemplateVersion: llm.PromptTemplateVersion, LLMCalls: 1,
+		},
 	}}, assets)
 }
 
@@ -223,6 +226,8 @@ func TestTextHandlerRedeliveryReusesTheFile(t *testing.T) {
 	}
 	again, err := h.Handle(context.Background(), taskBody(t, 1, 2))
 	require.NoError(t, err)
+	require.Len(t, again, 1)
+	first[0].Generation, again[0].Generation = nil, nil // the metadata of each attempt
 	assert.Equal(t, first, again, "same fileId and the stored file's size")
 
 	require.Len(t, d.files.uploads, 2)

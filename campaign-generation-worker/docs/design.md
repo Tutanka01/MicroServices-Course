@@ -177,7 +177,13 @@ sequenceDiagram
 6. Check the guideline limits (length, number of hashtags…).
    - If a limit is broken, make **one** repair call.
    - If it is still wrong, the task fails.
-7. Render the Markdown, store it through file-service, and publish `task.succeeded`.
+7. Render the Markdown, store it through file-service, and publish `task.succeeded`. The asset carries a `generation`
+   object (provider, model, prompt template version, tokens, LLM calls), never a prompt or text.
+
+With OpenAI (Chat Completions, strict Structured Outputs, `store=false`, no SDK retries): a refusal or
+`finish_reason=content_filter` is `AI_CONTENT_REFUSED`; `finish_reason=length` or an invalid JSON answer gets the
+repair call; `429` is `AI_PROVIDER_RATE_LIMITED` except `insufficient_quota` (`AI_PROVIDER_REJECTED`); other `4xx`
+are `AI_PROVIDER_REJECTED`; `408`, `409`, `5xx` and connection errors are `AI_PROVIDER_UNAVAILABLE`.
 
 ### 4.2 Packaging
 
@@ -333,7 +339,7 @@ The demo LLM timeout has a floor of 6 s, so that a normal 3 s call never times o
 - **Data sent to OpenAI**:
   - Sent: brand profile text, guideline rules and the analysis fields.
   - Never sent: IDs, user data or the raw brief.
-  - Requests are sent with `store=false`.
+  - Requests are sent with `store=false`, to the fixed endpoint `https://api.openai.com/v1`.
 - **Container**: non-root, no published port, internal networks only, plus outbound access for the LLM.
 - **Accepted risk (MVP)**: internal calls are not authenticated. The internal Docker network and the tenant checks above mitigate it.
 

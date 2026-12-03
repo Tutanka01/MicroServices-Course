@@ -139,6 +139,17 @@ func TestLoadOpenAI(t *testing.T) {
 	assert.Equal(t, config.ProviderOpenAI, cfg.LLM.Provider)
 	assert.Equal(t, fakeAPIKey, cfg.OpenAI.APIKey.Reveal())
 	assert.Equal(t, "some-model", cfg.OpenAI.Model)
+	assert.Nil(t, cfg.OpenAI.Temperature, "unset: the model default")
+
+	cfg, err = config.LoadFrom(envWith(map[string]string{
+		"GW_LLM_PROVIDER":       "openai",
+		"OPENAI_API_KEY":        fakeAPIKey,
+		"GW_OPENAI_MODEL":       "some-model",
+		"GW_OPENAI_TEMPERATURE": "0.4",
+	}))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.OpenAI.Temperature)
+	assert.InDelta(t, 0.4, *cfg.OpenAI.Temperature, 1e-9)
 }
 
 func TestLoadInvalid(t *testing.T) {
@@ -166,6 +177,9 @@ func TestLoadInvalid(t *testing.T) {
 		{"unknown provider", set("GW_LLM_PROVIDER", "gemini"), "GW_LLM_PROVIDER"},
 		{"openai without key", setAll(map[string]string{"GW_LLM_PROVIDER": "openai", "GW_OPENAI_MODEL": "m"}), "OPENAI_API_KEY is required"},
 		{"openai without model", setAll(map[string]string{"GW_LLM_PROVIDER": "openai", "OPENAI_API_KEY": fakeAPIKey}), "GW_OPENAI_MODEL is required"},
+		{"temperature out of range", setAll(map[string]string{
+			"GW_LLM_PROVIDER": "openai", "OPENAI_API_KEY": fakeAPIKey, "GW_OPENAI_MODEL": "m", "GW_OPENAI_TEMPERATURE": "2.5",
+		}), "GW_OPENAI_TEMPERATURE must be between 0 and 2"},
 		{"negative duration", set("GW_SHUTDOWN_GRACE", "-1s"), "GW_SHUTDOWN_GRACE must be a positive duration"},
 		{"llm floor below simulator latency", set("GW_LLM_TIMEOUT_MIN", "5s"), "GW_LLM_TIMEOUT_MIN must be at least"},
 		{"text deadline too short", setAll(map[string]string{

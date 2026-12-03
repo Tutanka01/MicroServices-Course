@@ -115,6 +115,9 @@ type LLM struct {
 type OpenAI struct {
 	APIKey Secret `env:"OPENAI_API_KEY"`
 	Model  string `env:"GW_OPENAI_MODEL"`
+	// Temperature is sent when set (0 to 2); unset leaves the model default,
+	// which some reasoning models require.
+	Temperature *float64 `env:"GW_OPENAI_TEMPERATURE"`
 }
 
 // Tasks holds the per-attempt deadlines.
@@ -201,6 +204,9 @@ func (c Config) Validate() error {
 		if c.OpenAI.Model == "" {
 			add("GW_OPENAI_MODEL is required when GW_LLM_PROVIDER=openai")
 		}
+		if t := c.OpenAI.Temperature; t != nil && (math.IsNaN(*t) || *t < 0 || *t > 2) {
+			add("GW_OPENAI_TEMPERATURE must be between 0 and 2, got %v", *t)
+		}
 	default:
 		add("GW_LLM_PROVIDER must be %q or %q, got %q", ProviderSimulated, ProviderOpenAI, c.LLM.Provider)
 	}
@@ -278,6 +284,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("fileServiceURL", c.Services.FileServiceURL),
 		slog.String("llmProvider", string(c.LLM.Provider)),
 		slog.String("openaiModel", c.OpenAI.Model),
+		slog.Any("openaiTemperature", c.OpenAI.Temperature),
 		slog.Bool("openaiKeySet", c.OpenAI.APIKey.IsSet()),
 		slog.Group("effective",
 			slog.String("llmTimeout", c.LLMTimeout().String()),
