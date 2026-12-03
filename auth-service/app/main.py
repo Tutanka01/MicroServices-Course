@@ -11,13 +11,16 @@ from app.config import load_settings
 from app.db import (
     EmailAlreadyRegistered,
     create_company_with_user,
+    create_profile_version,
     find_user_by_email,
     get_current_profile,
     init_db,
 )
 from app.errors import ApiError, register_error_handlers
+from app.files import LogoCheck, check_logo
 from app.models import (
     BrandProfileResponse,
+    BrandProfileUpdate,
     LoginRequest,
     LoginResponse,
     PublicKeyResponse,
@@ -129,4 +132,25 @@ def get_company_profile(
     row = get_current_profile(settings.database_path, user.company_id)
     if row is None:
         raise ApiError(404, "RESOURCE_NOT_FOUND", "Brand profile not found.")
+    return to_profile_response(row)
+
+
+@app.put("/api/v1/company/profile", tags=["company"])
+def update_company_profile(
+    body: BrandProfileUpdate,
+    user: Annotated[CurrentUser, Depends(require_roles(MARKETING_USER))],
+) -> BrandProfileResponse:
+    """Replace the brand profile of the caller's company. Each save creates a new version (FR3, BR5)."""
+    settings = load_settings()
+    current = get_current_profile(settings.database_path, user.company_id)
+    if current is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "Brand profile not found.")
+    # Only ask the File Service when the logo changes
+    if body.logoFileId is not None and body.logoFileId != current["logo_file_id"]:
+        result = check_logo(settings.file_service_url, body.logoFileId, user.company_id)
+        if result is LogoCheck.INVALID:
+            raise ApiError(400, "VALIDATION_ERROR", "logoFileId is not a logo uploaded by your company.")
+        if result is LogoCheck.UNAVAILABLE:
+            raise ApiError(503, "SERVICE_UNAVAILABLE", "The logo cannot be checked right now. Try again later.")
+    row = create_profile_version(settings.database_path, user.company_id, body.model_dump(), user.user_id)
     return to_profile_response(row)

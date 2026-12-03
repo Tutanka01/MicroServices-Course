@@ -1,5 +1,6 @@
 """Access to the SQLite database of the service (auth_db)."""
 
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -150,3 +151,46 @@ def get_current_profile(database_path: str, company_id: str) -> dict | None:
     finally:
         connection.close()
     return dict(row) if row else None
+
+
+
+
+def create_profile_version(database_path: str, company_id: str, profile: dict, updated_by: str) -> dict:
+    """Save a new brand profile version (brand_v2, brand_v3...) and make it the current one.
+
+    Old versions are never changed or deleted: campaigns keep using the version they started with (BR5).
+    """
+    connection = connect(database_path)
+    try:
+        with connection:
+            # Writing first locks the database, so two saves at the same time cannot get the same number
+            connection.execute(
+                "UPDATE brand_profile_versions SET is_current = 0 WHERE company_id = ? AND is_current = 1",
+                (company_id,),
+            )
+            last_number = connection.execute(
+                "SELECT MAX(version_number) FROM brand_profile_versions WHERE company_id = ?",
+                (company_id,),
+            ).fetchone()[0]
+            number = last_number + 1
+            connection.execute(
+                "INSERT INTO brand_profile_versions (company_id, version, version_number, name, logo_file_id, "
+                "colours, mission, vision, background, updated_by, created_at, is_current) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                (
+                    company_id,
+                    f"brand_v{number}",
+                    number,
+                    profile["name"],
+                    profile["logoFileId"],
+                    json.dumps(profile["colours"]),
+                    profile["mission"],
+                    profile["vision"],
+                    profile["background"],
+                    updated_by,
+                    now_utc(),
+                ),
+            )
+    finally:
+        connection.close()
+    return get_current_profile(database_path, company_id)

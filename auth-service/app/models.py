@@ -87,3 +87,22 @@ class BrandProfileResponse(BaseModel):
     vision: str
     background: str
     updatedAt: str
+
+
+
+
+Colour = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^#[0-9A-Fa-f]{6}$")]
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+# Format of the File Service ids: "file_" + 26 characters (a-z, 2-7)
+FileId = Annotated[str, StringConstraints(pattern=r"^file_[a-z2-7]{26}$")]
+
+
+class BrandProfileUpdate(BaseModel):
+    """Body of PUT /api/v1/company/profile (architecture document, Table 7). Replaces the whole profile."""
+
+    name: Name
+    logoFileId: FileId | None = None
+    colours: Annotated[list[Colour], Field(max_length=10)] = []
+    mission: LongText = ""
+    vision: LongText = ""
+    background: LongText = ""
