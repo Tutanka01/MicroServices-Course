@@ -6,12 +6,19 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query
 
-from app.auth import MARKETING_USER, PLATFORM_ADMIN, require_roles
+from app.auth import MARKETING_USER, PLATFORM_ADMIN, CurrentUser, require_roles
 from app.config import load_settings
-from app.db import get_active_versions, get_guideline, init_db
+from app.db import get_active_versions, get_guideline, init_db, list_versions, publish_version
 from app.errors import ApiError, register_error_handlers
 from app.internal import internal_only
-from app.models import ActiveVersion, Channel, GuidelineResponse
+from app.models import (
+    CHANNEL_ASSETS,
+    ActiveVersion,
+    Channel,
+    GuidelinePublish,
+    GuidelineResponse,
+    VersionSummary,
+)
 from app.seed import seed_initial_guidelines
 
 # A version is "v" followed by a number that does not start with 0: v1, v2, v10...
@@ -53,6 +60,11 @@ def find_guideline(channel: Channel, version: str | None) -> GuidelineResponse:
     if row is None:
         wanted = version or "active version"
         raise ApiError(404, "RESOURCE_NOT_FOUND", f"Guideline {channel.value} {wanted} was not found.")
+    return to_guideline_response(row)
+
+
+def to_guideline_response(row) -> GuidelineResponse:
+    """Turn a guideline_versions row into the API shape."""
     return GuidelineResponse(
         channel=row["channel"],
         version=row["version"],
@@ -92,3 +104,42 @@ def list_active_versions() -> list[ActiveVersion]:
 def read_guideline_internal(channel: Channel, version: VersionQuery = None) -> GuidelineResponse:
     """Same answer as the public route, for the workers (no user JWT, backend network only)."""
     return find_guideline(channel, version)
+
+
+@app.get(
+    "/api/v1/guidelines/{channel}/versions",
+    tags=["guidelines"],
+    dependencies=[Depends(require_roles(MARKETING_USER, PLATFORM_ADMIN))],
+)
+def read_version_history(channel: Channel) -> list[VersionSummary]:
+    """All the versions of a channel, newest first."""
+    settings = load_settings()
+    return [
+        VersionSummary(
+            version=row["version"],
+            changeNote=row["change_note"],
+            publishedAt=row["published_at"],
+            active=bool(row["is_active"]),
+        )
+        for row in list_versions(settings.database_path, channel.value)
+    ]
+
+
+@app.put("/api/v1/admin/guidelines/{channel}", tags=["admin"], response_model_exclude_none=True)
+def publish_guideline(
+    channel: Channel,
+    body: GuidelinePublish,
+    user: Annotated[CurrentUser, Depends(require_roles(PLATFORM_ADMIN))],
+) -> GuidelineResponse:
+    """Publish the next version of a channel and make it active (platform_admin only)."""
+    # Only the assets this channel really has (same catalogue as the generation-worker)
+    not_allowed = set(body.formatSpecifications) - CHANNEL_ASSETS[channel]
+    if not_allowed:
+        names = ", ".join(sorted(not_allowed))
+        raise ApiError(400, "VALIDATION_ERROR", f"{channel.value} has no asset {names}.")
+    specs = {kind.value: spec.model_dump(exclude_none=True) for kind, spec in body.formatSpecifications.items()}
+    settings = load_settings()
+    row = publish_version(
+        settings.database_path, channel.value, json.dumps(body.rules), json.dumps(specs), body.changeNote, user.user_id
+    )
+    return to_guideline_response(row)
