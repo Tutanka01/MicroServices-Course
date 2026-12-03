@@ -69,7 +69,6 @@ class Brief(Base):
     content_type: Mapped[str] = mapped_column(String)
     size_bytes: Mapped[int] = mapped_column(Integer)
     analysis_status: Mapped[str] = mapped_column(String, default=AnalysisStatus.PENDING)
-    analysis_file_id: Mapped[str | None] = mapped_column(String)
     analysis_summary: Mapped[dict | None] = mapped_column(JSON)
     analysis_error: Mapped[str | None] = mapped_column(Text)
     uploaded_at: Mapped[datetime] = mapped_column(default=utcnow)

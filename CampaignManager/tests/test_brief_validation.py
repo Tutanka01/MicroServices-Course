@@ -6,6 +6,7 @@ from app.core.errors import FileTooLargeError, UnsupportedFileTypeError, Validat
 from app.domain.brief_validation import (
     CHUNK_SIZE,
     check_declared_size,
+    display_name,
     read_limited,
     validate_brief,
 )
@@ -86,3 +87,35 @@ def test_read_limited_returns_the_content_within_the_limit() -> None:
         return chunk
 
     assert asyncio.run(read_limited(read, LIMIT)) == data
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "content_type"),
+    [
+        ("brief.PDF", b"%PDF-1.7", "application/pdf"),
+        (
+            "brief.docx",
+            b"PK",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        (
+            "brief.pptx",
+            b"PK",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+        ("notes.txt", b"hello", "text/plain"),
+        ("notes.md", b"# hello", "text/markdown"),
+    ],
+)
+def test_validate_brief_returns_the_canonical_type(
+    filename: str, content: bytes, content_type: str
+) -> None:
+    assert validate_brief(filename, content) == content_type
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [("brief.pdf", "brief.pdf"), ("C:\\docs\\brief.pdf", "brief.pdf"), ("../../etc/x.md", "x.md")],
+)
+def test_display_name_keeps_only_the_last_path_element(filename: str, expected: str) -> None:
+    assert display_name(filename) == expected

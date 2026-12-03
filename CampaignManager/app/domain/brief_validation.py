@@ -5,7 +5,16 @@ from pathlib import PurePosixPath
 
 from app.core.errors import FileTooLargeError, UnsupportedFileTypeError, ValidationFailedError
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".txt", ".md"}
+# Canonical type of each allowed extension. The File Service refuses anything else (415),
+# so the browser's Content-Type is never forwarded.
+CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+}
+ALLOWED_EXTENSIONS = set(CONTENT_TYPES)
 CHUNK_SIZE = 64 * 1024
 
 _ZIP_SIGNATURE = b"PK\x03\x04"
@@ -46,8 +55,16 @@ def _is_utf8_text(content: bytes) -> bool:
     return True
 
 
-def validate_brief(filename: str, content: bytes) -> None:
-    """Check extension, emptiness and file signature, in that order."""
+def display_name(filename: str) -> str:
+    """Last path element only, so a client path never reaches the database or the logs."""
+    return PurePosixPath(filename.replace("\\", "/")).name[:255]
+
+
+def validate_brief(filename: str, content: bytes) -> str:
+    """Check extension, emptiness and file signature, in that order.
+
+    Return the canonical content type of the brief.
+    """
     extension = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
         raise UnsupportedFileTypeError("Allowed file types: pdf, docx, pptx, txt, md.")
@@ -57,3 +74,4 @@ def validate_brief(filename: str, content: bytes) -> None:
     matches = content.startswith(signature) if signature else _is_utf8_text(content)
     if not matches:
         raise UnsupportedFileTypeError("The file content does not match its extension.")
+    return CONTENT_TYPES[extension]

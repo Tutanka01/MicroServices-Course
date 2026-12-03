@@ -10,7 +10,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import __version__
-from app.api import campaigns, health
+from app.api import briefs, campaigns, health
 from app.clients.files import FilesClient
 from app.config import Settings, get_settings
 from app.core.correlation import CorrelationIdMiddleware
@@ -76,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api_router = APIRouter(prefix=API_PREFIX)
     api_router.include_router(campaigns.router)
+    api_router.include_router(briefs.router)
     app.include_router(api_router)
 
     return app
