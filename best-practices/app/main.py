@@ -44,6 +44,7 @@ def health_live() -> dict:
 @app.get(
     "/api/v1/guidelines/{channel}",
     tags=["guidelines"],
+    response_model_exclude_none=True,
     dependencies=[Depends(require_roles(MARKETING_USER, PLATFORM_ADMIN))],
 )
 def read_guideline(
