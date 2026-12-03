@@ -21,7 +21,7 @@ type publisher struct{ p *messaging.Publisher }
 
 func (p publisher) PublishResult(ctx context.Context, m task.Message) error {
 	return p.p.Publish(ctx, messaging.Publishing{
-		Exchange:      messaging.ResultsExchange,
+		Exchange:      messaging.ExchangeResults,
 		RoutingKey:    messaging.ResultsRoutingKey,
 		MessageID:     m.MessageID,
 		CorrelationID: m.CorrelationID,

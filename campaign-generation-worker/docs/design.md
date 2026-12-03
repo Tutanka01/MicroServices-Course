@@ -43,8 +43,11 @@ All generated text is in **English**, whatever the language of the brief.
 |---|---|---|
 | in | `campaign.generation` | `campaign.generation.requested`: one text asset to generate |
 | in | `campaign.package` | `campaign.package.requested`: assemble the package of a job |
-| out | `campaign.results` | `campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed` |
+| out | `campaign.results` (fanout exchange, bound to the queue of the same name) | `campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed` |
 | out | `campaign.retry` (exchange) | Copy of a task to retry later (see §5) |
+
+The worker may not write to the default exchange: it publishes its results to the `campaign.results` exchange. The
+fanout exchange ignores the routing key; the worker still sends `campaign.results`, so the logs stay readable.
 
 Every message carries the same envelope:
 
@@ -106,11 +109,20 @@ The JSON Schemas and examples live in `contracts/` (see `contracts/README.md`); 
 
 | Service | Call | Why |
 |---|---|---|
-| best-practices | `GET /api/v1/guidelines/{channel}?version={v}` | Rules and format limits of the channel |
-| auth-company | `GET /internal/v1/companies/{companyId}/profile?version={v}` **(pending)** | Brand profile (name, mission, tone…) |
+| best-practices | `GET /internal/v1/guidelines/{channel}?version={v}` | Rules and format limits of the channel |
+| auth-company | `GET /internal/v1/companies/{companyId}/profile?version={v}` | Brand profile (name, mission, vision…) |
 | file-service | `POST /internal/v1/files` **(pending)** | Store an asset or a package |
 | file-service | `GET /internal/v1/files/{fileId}/content?companyId=…` **(pending)** | Read assets when packaging |
 | OpenAI | Chat Completions API (HTTPS) | Generate the text |
+
+- best-practices and auth-company are called on internal routes: no user JWT, not routed by the gateway.
+- **best-practices** answers `channel`, `version`, `active`, `rules` (list of strings) and `formatSpecifications`,
+  keyed by asset kind (`POST`, `HASHTAGS`…). Each kind has optional integers `maxChars`, `minWords`, `maxWords`,
+  `minHashtags`, `maxHashtags`; a missing field means no limit. An old version answers `200` with `"active": false`;
+  an unknown version answers `404`.
+- **auth-company** answers `companyId`, `version`, `current`, `name`, `logoFileId`, `colours[]`, `mission`,
+  `vision`, `background` and `updatedAt`. An old version answers `200` with `"current": false`; an unknown version or
+  company answers `404 RESOURCE_NOT_FOUND`. There is no `tone` and no `values`: the worker leaves them empty.
 
 Timeouts: connect 2 s, response 5 s, file streams 20 s, LLM 180 s.
 

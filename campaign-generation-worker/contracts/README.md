@@ -11,6 +11,9 @@ example each. Each schema is self-contained: no `$ref` to another file. Design a
 | `campaign.task.succeeded` (schema 1.0) | `campaign.results` | generation worker → campaign manager | [schema](campaign.task.succeeded.schema.json) | [text](examples/campaign.task.succeeded.json), [package](examples/campaign.task.succeeded.package.json) |
 | `campaign.task.failed` (schema 1.0) | `campaign.results` | generation worker → campaign manager | [schema](campaign.task.failed.schema.json) | [example](examples/campaign.task.failed.json) |
 
+The worker publishes the results to the fanout exchange `campaign.results`, bound to the queue of the same name. It
+does not use the default exchange.
+
 ## Rules for consumers
 
 - **Unknown fields are ignored** (`additionalProperties: true`). A 1.x version may add optional fields, for example a

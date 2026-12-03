@@ -70,7 +70,8 @@ func TestIntegrationTopology(t *testing.T) {
 func TestIntegrationPublishResult(t *testing.T) {
 	p := newPublisher(t, dial(t))
 	err := p.Publish(context.Background(), messaging.Publishing{
-		RoutingKey: messaging.QueueResults, // default exchange
+		Exchange:   messaging.ExchangeResults,
+		RoutingKey: messaging.ResultsRoutingKey,
 		MessageID:  uniqueID(t),
 		Type:       "campaign.task.started",
 		Body:       []byte(`{"integrationTest":true}`),
@@ -146,6 +147,7 @@ func TestIntegrationChannelClosedThenRecovers(t *testing.T) {
 
 	// The next publish opens a new channel.
 	require.NoError(t, p.Publish(context.Background(), messaging.Publishing{
-		RoutingKey: messaging.QueueResults, MessageID: uniqueID(t), Body: []byte(`{"integrationTest":true}`),
+		Exchange: messaging.ExchangeResults, RoutingKey: messaging.ResultsRoutingKey,
+		MessageID: uniqueID(t), Body: []byte(`{"integrationTest":true}`),
 	}))
 }

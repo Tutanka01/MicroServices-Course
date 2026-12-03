@@ -136,8 +136,8 @@ func TestIntegrationMalformedTaskIsDeadLettered(t *testing.T) {
 	}, 15*time.Second, 100*time.Millisecond, "the malformed task lands in %s", deadLetterQueue)
 }
 
-// Task in → task.started + task.succeeded out. Blocked until the shared
-// topology lets the worker publish to campaign.results.
+// Task in → task.started + task.succeeded out. Needs the campaign.results
+// exchange in the shared definitions.
 func TestIntegrationTaskSucceeds(t *testing.T) {
 	cfg := testConfig(t)
 	conn := dialTest(t, cfg)
@@ -146,11 +146,11 @@ func TestIntegrationTaskSucceeds(t *testing.T) {
 	probe, err := messaging.NewPublisher(conn, 5*time.Second, "integration-test")
 	require.NoError(t, err)
 	err = probe.Publish(context.Background(), messaging.Publishing{
-		Exchange: messaging.ResultsExchange, RoutingKey: messaging.ResultsRoutingKey,
+		Exchange: messaging.ExchangeResults, RoutingKey: messaging.ResultsRoutingKey,
 		MessageID: fmt.Sprintf("msg_it_probe_%d", time.Now().UnixNano()), Body: []byte(`{"integrationTestProbe":true}`),
 	})
 	_ = probe.Close()
-	require.NoError(t, err, "BLOCKED by the shared topology: the worker cannot publish to campaign.results")
+	require.NoError(t, err, "the worker cannot publish to the campaign.results exchange")
 
 	startWorker(t, cfg, conn, map[domain.TaskType]task.Handler{
 		domain.TaskTypeText: task.HandlerFunc(func(context.Context, []byte) ([]domain.ResultAsset, error) {

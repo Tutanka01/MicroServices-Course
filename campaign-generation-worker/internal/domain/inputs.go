@@ -3,8 +3,9 @@ package domain
 // This file holds the inputs that the worker fetches before generating a text:
 // the brand profile (auth-company) and the channel guideline (best-practices).
 //
-// Their wire formats are not agreed yet (docs/design.md §3.2, pending). These
-// types are what the worker needs; the HTTP clients map the responses onto them.
+// Their wire formats are in docs/design.md §3.2. These types are what the
+// worker needs; the HTTP clients map the responses onto them. auth-company
+// sends no tone and no values: Tone and Values stay empty.
 
 // BrandProfile is the brand profile of a company, at a pinned version (BR5).
 // Only Name is required; empty fields are left out of the prompt.

@@ -20,14 +20,19 @@ type Topology struct {
 // Exchange is an exchange the worker publishes to.
 type Exchange struct {
 	Name string
-	Kind string // "headers", "direct"…
+	Kind string // "headers", "fanout"…
 }
 
 // WorkerTopology is what the generation worker uses: it consumes the task
-// queues, publishes results, and publishes retry copies.
+// queues, publishes results, and publishes retry copies. The kinds are those of
+// the shared definitions. A passive declare only checks that the name exists
+// (AMQP 0-9-1 ignores the other fields), so the kind documents what we expect.
 var WorkerTopology = Topology{
-	Queues:    []string{QueueGeneration, QueuePackage, QueueResults},
-	Exchanges: []Exchange{{Name: ExchangeRetry, Kind: amqp.ExchangeHeaders}},
+	Queues: []string{QueueGeneration, QueuePackage, QueueResults},
+	Exchanges: []Exchange{
+		{Name: ExchangeRetry, Kind: amqp.ExchangeHeaders},
+		{Name: ExchangeResults, Kind: amqp.ExchangeFanout},
+	},
 }
 
 // CheckTopology checks with passive declares that every queue and exchange of

@@ -8,7 +8,7 @@ The generation worker has two jobs, and no public API:
    - builds the prompt from the brief analysis, the brand profile and the channel guideline,
    - calls the LLM,
    - stores the asset through the File Service,
-   - reports the outcome on `campaign.results`.
+   - reports the outcome on `campaign.results` (a fanout exchange bound to the queue of the same name).
 2. **Packaging (FR11)**: it consumes `campaign.package`. It assembles the campaign ZIP and its `manifest.json`, then stores them and reports the outcome.
 
 > Status: walking skeleton. `run` connects to RabbitMQ, checks the topology and consumes both task queues through the
