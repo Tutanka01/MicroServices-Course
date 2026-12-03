@@ -24,6 +24,12 @@
       "password_hash": "got6kMevXPfovI9dy99YwEHzGeY+gMiKypDdH87/F6jJaBo+",
       "hashing_algorithm": "rabbit_password_hashing_sha256",
       "tags": []
+    },
+    {
+      "name": "campaign-manager",
+      "password_hash": "vSPwl8gAeoleOIcpYBPlhhld1tAGsxXCGB5lukG67wjVp9DH",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
     }
   ],
   "permissions": [
@@ -47,6 +53,13 @@
       "configure": "^$",
       "write": "^(campaign\\.results|campaign\\.retry)$",
       "read": "^campaign\\.analysis$"
+    },
+    {
+      "user": "campaign-manager",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(amq\\.default|campaign\\.analysis|campaign\\.generation|campaign\\.media|campaign\\.package)$",
+      "read": "^campaign\\.results$"
     }
   ],
   "exchanges": [
