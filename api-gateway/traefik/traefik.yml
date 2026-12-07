@@ -23,7 +23,8 @@ entryPoints:
     asDefault: true
     http:
       tls: {}  # certificate and TLS options in dynamic/tls.yml
-      middlewares:  # dynamic/middlewares.yml, on every route
+      middlewares:  # dynamic/middlewares.yml, on every route, in this order
+        - correlation-id@file  # first: a request refused by a limit still gets an ID in the log
         - security-headers@file
         - rate-limit-ip@file
     # Time to receive the whole request, body included. Traefik's default is 60 s, which cuts
@@ -31,7 +32,7 @@ entryPoints:
     transport:
       respondingTimeouts:
         readTimeout: 300s
-  # Internal only: ping now, Prometheus metrics later. Never published by compose.
+  # Internal only: ping and Prometheus metrics. Never published by compose.
   metrics:
     address: ":8082"
 
@@ -59,6 +60,35 @@ serversTransport:
 # GET :8082/ping, used by `traefik healthcheck --ping` in the image HEALTHCHECK.
 ping:
   entryPoint: metrics
+
+# GET :8082/metrics for Prometheus (SAD Table 14): requests, status codes and durations per
+# entrypoint, router and service.
+metrics:
+  prometheus:
+    entryPoint: metrics
+    addEntryPointsLabels: true
+    addRoutersLabels: true
+    addServicesLabels: true
+
+# One JSON line per request on stdout (SAD Table 14). Request headers are dropped (the
+# Authorization token never reaches the log) except the two kept below. The names must be
+# written as Go canonicalizes them: X-Correlation-Id, not X-Correlation-ID.
+accessLog:
+  format: json
+  fields:
+    defaultMode: keep
+    headers:
+      defaultMode: drop
+      names:
+        X-Correlation-Id: keep
+        User-Agent: keep
+
+# The correlation-id middleware: plugins/correlationid, copied by the Dockerfile into
+# /plugins-local/src/brightfield/correlationid. Local code run by Yaegi, nothing downloaded.
+experimental:
+  localPlugins:
+    correlation-id:
+      moduleName: brightfield/correlationid
 
 # No `api:` section: the dashboard and the API of Traefik stay off.
 

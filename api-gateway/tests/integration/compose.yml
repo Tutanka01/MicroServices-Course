@@ -8,6 +8,8 @@ services:
     ports:  # loopback only, on free ports
       - "127.0.0.1:18080:80"
       - "127.0.0.1:18443:443"
+      # Tests only: the real compose never publishes the internal metrics entrypoint.
+      - "127.0.0.1:18082:8082"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ../../certs:/certs:ro

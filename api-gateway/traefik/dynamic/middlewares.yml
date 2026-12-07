@@ -1,10 +1,18 @@
 # Middlewares of the gateway. Referenced as <name>@file.
-# security-headers and rate-limit-ip run on every route (websecure entrypoint, traefik.yml).
+# correlation-id, security-headers and rate-limit-ip run on every route (websecure entrypoint,
+# traefik.yml).
 # rate-limit-user and body-limit are added by a service to its own router, with the label
 #   traefik.http.routers.<service>.middlewares: rate-limit-user@file,body-limit@file
 
 http:
   middlewares:
+    # X-Correlation-ID on every request (SAD Table 14): kept if the client sent a valid one,
+    # a new UUID otherwise. Local plugin, see plugins/correlationid.
+    correlation-id:
+      plugin:
+        correlation-id:
+          headerName: X-Correlation-ID
+
     security-headers:
       headers:
         stsSeconds: 31536000  # HSTS, one year

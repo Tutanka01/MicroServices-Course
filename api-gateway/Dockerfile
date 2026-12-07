@@ -5,6 +5,9 @@ FROM traefik:v3.6
 
 COPY traefik/traefik.yml /etc/traefik/traefik.yml
 COPY traefik/dynamic/ /etc/traefik/dynamic/
+# Local plugins are read from ./plugins-local/src/<moduleName>, relative to the working dir.
+WORKDIR /
+COPY plugins/correlationid/ /plugins-local/src/brightfield/correlationid/
 
 # 80 redirects to 443; 8082 (ping, metrics) is for the backend network only, never published.
 EXPOSE 80 443 8082

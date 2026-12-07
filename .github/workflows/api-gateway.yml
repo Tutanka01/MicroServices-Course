@@ -76,6 +76,33 @@ jobs:
         if: always()
         run: docker compose -f "$STACK" down
 
+  plugin:
+    name: correlation-id plugin (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: api-gateway/plugins/correlationid/go.mod
+          cache: false  # standard library only, nothing to download
+
+      - name: Format, vet and test
+        run: make plugin
+
+      # Traefik does not compile the plugin: Yaegi interprets it, and does not always agree with
+      # the Go compiler. Run the same tests with the Yaegi version of Traefik v3.6.
+      - name: Install Yaegi v0.16.1
+        run: go install github.com/traefik/yaegi/cmd/yaegi@v0.16.1
+
+      - name: Test under Yaegi
+        run: |
+          gopath="$RUNNER_TEMP/go"
+          mkdir -p "$gopath/src/brightfield"
+          cp -r plugins/correlationid "$gopath/src/brightfield/"
+          cd "$gopath/src/brightfield/correlationid"
+          GOPATH="$gopath" "$(go env GOPATH)/bin/yaegi" test -v .
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
