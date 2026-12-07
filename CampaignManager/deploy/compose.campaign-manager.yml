@@ -1,0 +1,66 @@
+# Campaign Manager service, to merge into the team's compose file
+# (copy the service, or `docker compose -f compose.yml -f CampaignManager/deploy/compose.campaign-manager.yml`).
+# Relative paths are resolved from the directory of the first compose file (repository root).
+#
+# What the main compose file must provide:
+#   - the network `backend` (gateway, RabbitMQ, internal services, Prometheus);
+#   - a RabbitMQ service named `rabbitmq` with message-broker/definitions.json and a healthcheck
+#     (used by depends_on below). The service connects as the `campaign-manager` user;
+#   - the services auth-company, file-service and best-practices on port 8080
+#     (or set AUTH_BASE_URL, FILES_BASE_URL and GUIDELINES_BASE_URL in the env file);
+#   - a Traefik gateway with the Docker provider on `backend`;
+#   - the public key of the auth service as a file, mounted read-only (CM_JWT_KEY_FILE below);
+#   - CampaignManager/.env.campaign-manager, never committed (git-ignored there by `.env.*`),
+#     copied from CampaignManager/.env.example. It must set at least
+#       RABBITMQ_URL=amqp://campaign-manager:<password>@rabbitmq:5672/
+#     Demo timings: WATCHDOG_INTERVAL_S=5 and TEXT_TASK_TIMEOUT_S=40, only with
+#     message-broker/definitions.demo.json.
+#
+# Prometheus must scrape every replica, not the service name once:
+#   scrape_configs:
+#     - job_name: campaign-manager
+#       dns_sd_configs: [{ names: [campaign-manager], type: A, port: 8080 }]
+#   (metrics on :8080/metrics; probes on /health/live and /health/ready)
+services:
+  campaign-manager:
+    build:
+      context: ./CampaignManager
+    image: ${CM_IMAGE:-brightfield/campaign-manager:dev}
+    deploy:
+      replicas: 2 # SAD Table 11; they share the SQLite file on the campaign_db volume (ADR-03)
+    env_file: ./CampaignManager/.env.campaign-manager
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////data/campaign.db
+      JWT_PUBLIC_KEY_PATH: /run/keys/jwt_public.pem
+    # No `ports:`: only the gateway reaches the public routes, and only the
+    # backend network reaches /health/* and /metrics.
+    expose: ["8080"]
+    volumes:
+      - campaign_db:/data
+      - ${CM_JWT_KEY_FILE:-./auth-service/keys/jwt_public.pem}:/run/keys/jwt_public.pem:ro
+    tmpfs:
+      - /tmp:size=64m # brief uploads larger than 1 MB are spooled here
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The image HEALTHCHECK probes /health/live: autoheal restarts a replica that hangs.
+    # Readiness (database + broker) is checked by the gateway, which stops routing to it.
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [backend]
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      traefik.docker.network: backend
+      # Only the public prefix is routed. Never add /health or /metrics.
+      traefik.http.routers.campaign-manager.rule: PathPrefix(`/api/v1/campaigns`)
+      traefik.http.routers.campaign-manager.entrypoints: web
+      traefik.http.services.campaign-manager.loadbalancer.server.port: "8080"
+      traefik.http.services.campaign-manager.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.campaign-manager.loadbalancer.healthcheck.interval: 5s
+      traefik.http.services.campaign-manager.loadbalancer.healthcheck.timeout: 3s
+
+volumes:
+  campaign_db:
