@@ -13,6 +13,9 @@ docker compose up -d --build
 docker compose ps              # every service healthy after ~30 s
 ```
 
+On Windows, run `scripts\dev-setup.cmd` instead of the first line: same files, PowerShell only
+(no `openssl`, no `jq`). See "Windows" in the [root README](../README.md#windows).
+
 Then open <http://localhost:8080> (frontend and public API). RabbitMQ management:
 <http://localhost:15672>.
 

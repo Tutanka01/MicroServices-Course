@@ -1,0 +1,86 @@
+name: dev-setup on Windows
+
+# Runs the Windows setup script (scripts/dev-setup.ps1) on a Windows runner, with the Windows
+# PowerShell 5.1 built into Windows and with PowerShell 7 (through dev-setup.cmd), then checks
+# the files it writes (scripts/check-dev-setup.py) and that docker compose resolves the stack
+# with them. The runner checks the repository out with core.autocrlf=true, like most Windows
+# machines, so this also checks .gitattributes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".env.example"
+      - ".gitattributes"
+      - "docker-compose.yml"
+      - "*/deploy/compose.*.yml"
+      - "*/.env.example"
+      - "message-broker/*.json"
+      - "scripts/dev-setup.*"
+      - "scripts/check-dev-setup.py"
+      - ".github/workflows/dev-setup-windows.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".env.example"
+      - ".gitattributes"
+      - "docker-compose.yml"
+      - "*/deploy/compose.*.yml"
+      - "*/.env.example"
+      - "message-broker/*.json"
+      - "scripts/dev-setup.*"
+      - "scripts/check-dev-setup.py"
+      - ".github/workflows/dev-setup-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-setup-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows PowerShell 5.1
+            setup: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dev-setup.ps1
+          - name: PowerShell 7 (dev-setup.cmd)
+            setup: scripts\dev-setup.cmd
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the setup script
+        shell: cmd
+        run: ${{ matrix.setup }}
+
+      - name: Check the files it wrote
+        shell: bash
+        run: python scripts/check-dev-setup.py
+
+      - name: Check that docker compose resolves the stack with them
+        shell: bash
+        run: docker compose config --quiet
+
+      # A second run keeps every file and only rebuilds the broker definitions.
+      - name: Remember the files
+        shell: bash
+        run: >-
+          sha256sum .env auth-service/keys/jwt_private.pem auth-service/keys/jwt_public.pem
+          CampaignManager/.env.campaign-manager campaign-generation-worker/.env.generation-worker
+          WebFrontEnd/.env >"$RUNNER_TEMP/before.sha256"
+
+      - name: Run the setup script again
+        shell: cmd
+        run: ${{ matrix.setup }}
+
+      - name: Check that nothing was overwritten
+        shell: bash
+        run: |
+          sha256sum --quiet -c "$RUNNER_TEMP/before.sha256"
+          python scripts/check-dev-setup.py
