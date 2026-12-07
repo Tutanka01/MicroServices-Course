@@ -3,8 +3,9 @@
 PYTHON ?= python
 YAML   := . ../.github/workflows/api-gateway.yml
 STACK  := tests/integration/compose.yml
+PLUGIN := plugins/correlationid
 
-.PHONY: help install test fmt fmt-check lint secrets cert integration check clean
+.PHONY: help install test fmt fmt-check lint secrets plugin cert integration check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -28,6 +29,10 @@ lint: ## Lint Python (ruff) and YAML (yamllint)
 
 secrets: ## Scan this folder for committed secrets
 	gitleaks dir --config .gitleaks.toml --redact --no-banner .
+
+plugin: ## Format check, vet and test the correlation-id plugin (needs Go)
+	@test -z "$$(gofmt -l $(PLUGIN))" || { gofmt -d $(PLUGIN); exit 1; }
+	cd $(PLUGIN) && go vet ./... && go test ./...
 
 cert: ## Write a self-signed dev certificate into certs/ (git-ignored)
 	sh scripts/gen-dev-cert.sh

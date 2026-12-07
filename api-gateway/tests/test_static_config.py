@@ -18,13 +18,18 @@ def test_http_only_redirects_permanently_to_https():
     assert redirect == {"to": "websecure", "scheme": "https", "permanent": True}
 
 
-def test_https_is_the_default_entrypoint_with_tls_headers_and_an_ip_limit():
+def test_https_is_the_default_entrypoint_with_tls_and_the_shared_middlewares():
     websecure = CONFIG["entryPoints"]["websecure"]
 
     # asDefault: routers that name no entrypoint (the services' labels) are served on 443 only.
     assert websecure["asDefault"] is True
     assert websecure["http"]["tls"] == {}
-    assert websecure["http"]["middlewares"] == ["security-headers@file", "rate-limit-ip@file"]
+    # The correlation ID first, so a request refused by the rate limit still gets one.
+    assert websecure["http"]["middlewares"] == [
+        "correlation-id@file",
+        "security-headers@file",
+        "rate-limit-ip@file",
+    ]
 
 
 def test_the_internal_entrypoint_is_never_a_default():

@@ -1,0 +1,7 @@
+# Manifest of the local plugin (Traefik reads it from /plugins-local/src/<moduleName>/).
+displayName: Correlation ID
+type: middleware
+import: brightfield/correlationid
+summary: Gives every request an X-Correlation-ID, keeping a valid one sent by the client.
+testData:
+  headerName: X-Correlation-ID

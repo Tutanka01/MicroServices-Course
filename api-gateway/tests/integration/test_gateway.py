@@ -3,10 +3,14 @@
 Skipped unless GATEWAY_IT=1, which `make integration` and the CI integration job set.
 """
 
+import json
 import os
+import re
 import socket
 import ssl
+import subprocess
 import time
+import uuid
 from pathlib import Path
 
 import httpx
@@ -22,6 +26,9 @@ HTTPS = f"https://{HOST}:18443"
 CERT = Path(__file__).resolve().parents[2] / "certs" / "tls.crt"
 MIB = 1024 * 1024
 READY = {"Authorization": "Bearer it-ready"}  # its own bucket of the per-user limit
+STACK = Path(__file__).resolve().parent / "compose.yml"
+METRICS = f"http://{HOST}:18082/metrics"  # published by the test stack only
+UUID_V4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 @pytest.fixture(scope="module")
@@ -188,3 +195,86 @@ def test_a_20_mib_brief_goes_through(client: httpx.Client) -> None:
     )
 
     assert response.status_code == 200
+
+
+# --- Observability (SAD Table 14) -----------------------------------------------------------
+
+
+def _id_seen_by_the_service(client: httpx.Client, path: str, sent: str | None = None) -> str:
+    """The X-Correlation-ID the backend received (whoami echoes the request headers)."""
+    headers = {"X-Correlation-ID": sent} if sent is not None else {}
+    echo = client.get(f"{HTTPS}{path}", headers=headers).text
+    values = [line.split(":", 1)[1].strip() for line in echo.splitlines()
+              if line.lower().startswith("x-correlation-id:")]  # fmt: skip
+    assert len(values) == 1, echo
+    return values[0]
+
+
+def _gateway_logs() -> str:
+    return subprocess.run(
+        ["docker", "compose", "-f", str(STACK), "logs", "--no-log-prefix", "gateway"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+
+
+def _access_log_lines() -> list[dict]:
+    lines = []
+    for line in _gateway_logs().splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if "DownstreamStatus" in entry:  # access log lines, not Traefik's own log
+            lines.append(entry)
+    return lines
+
+
+def test_a_request_without_a_correlation_id_gets_a_new_uuid(client: httpx.Client) -> None:
+    assert UUID_V4.fullmatch(_id_seen_by_the_service(client, "/api/v1/test/cid"))
+
+
+def test_a_valid_correlation_id_is_kept(client: httpx.Client) -> None:
+    assert _id_seen_by_the_service(client, "/api/v1/test/cid", "req-42_A") == "req-42_A"
+
+
+@pytest.mark.parametrize("sent", ["has space", "a;b", "a" * 65])
+def test_an_unsafe_correlation_id_is_replaced(client: httpx.Client, sent: str) -> None:
+    received = _id_seen_by_the_service(client, "/api/v1/test/cid", sent)
+
+    assert received != sent
+    assert UUID_V4.fullmatch(received)
+
+
+def test_the_access_log_has_the_correlation_id_and_never_the_token(client: httpx.Client) -> None:
+    path = f"/api/v1/test/log-{uuid.uuid4().hex}"  # finds this request's line
+    token = f"it-secret-{uuid.uuid4().hex}"
+    generated = client.get(f"{HTTPS}{path}", headers={"Authorization": f"Bearer {token}"})
+    received = next(line.split(":", 1)[1].strip() for line in generated.text.splitlines()
+                    if line.lower().startswith("x-correlation-id:"))  # fmt: skip
+
+    entries: list[dict] = []
+
+    def logged() -> bool:
+        entries[:] = [e for e in _access_log_lines() if e.get("RequestPath") == path]
+        return bool(entries)
+
+    _eventually(logged)
+    [entry] = entries
+    # The ID the gateway created is the one the service got: logs of both can be joined.
+    assert entry["request_X-Correlation-Id"] == received
+    assert entry["DownstreamStatus"] == 200
+    assert token not in _gateway_logs()
+    assert not any(key.startswith("request_Authorization") for key in entry)
+
+
+def test_prometheus_metrics_count_the_requests_per_service(client: httpx.Client) -> None:
+    client.get(f"{HTTPS}/api/v1/test/metrics-probe")
+
+    with httpx.Client(timeout=5) as internal:
+        metrics = internal.get(METRICS)
+
+    assert metrics.status_code == 200
+    assert re.search(
+        r'traefik_service_requests_total\{[^}]*service="it-backend@docker"', metrics.text
+    )
+    assert "traefik_entrypoint_request_duration_seconds" in metrics.text

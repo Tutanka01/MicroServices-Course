@@ -76,6 +76,20 @@ jobs:
         if: always()
         run: docker compose -f "$STACK" down
 
+  plugin:
+    name: correlation-id plugin (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: api-gateway/plugins/correlationid/go.mod
+          cache: false  # standard library only, nothing to download
+
+      - name: Format, vet and test
+        run: make plugin
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
