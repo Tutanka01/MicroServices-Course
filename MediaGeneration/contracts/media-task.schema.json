@@ -1,3 +1,4 @@
+
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://brightful.local/schemas/media-task.schema.json",
@@ -8,6 +9,7 @@
     "messageId",
     "messageType",
     "schemaVersion",
+    "taskType",
     "jobId",
     "taskId",
     "campaignId",
@@ -28,38 +30,40 @@
       "const": "campaign.media.task"
     },
     "schemaVersion": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
+    },
+    "taskType": {
+      "const": "MEDIA_GENERATION"
     },
     "jobId": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "taskId": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "campaignId": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "companyId": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "attempt": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 1,
+      "maximum": 4
     },
     "correlationId": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "run": {
-      "oneOf": [
-        {
-          "type": "string",
-          "minLength": 1
-        },
-        {
-          "type": "integer",
-          "minimum": 0
-        }
-      ]
+      "type": "integer",
+      "minimum": 1
     },
     "channel": {
       "enum": [
@@ -75,24 +79,52 @@
     "input": {
       "type": "object",
       "required": [
-        "prompt"
+        "prompt",
+        "format",
+        "analysis",
+        "brandProfileVersion",
+        "guidelineVersion"
       ],
       "properties": {
         "prompt": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1000
         },
         "format": {
           "const": "png"
         },
         "analysis": {
-          "type": "object"
+          "type": "object",
+          "required": [
+            "summary",
+            "keyMessages"
+          ],
+          "properties": {
+            "summary": {
+              "type": "string"
+            },
+            "keyMessages": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "brandProfileVersion": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
         },
         "guidelineVersion": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
         }
       },
       "additionalProperties": true

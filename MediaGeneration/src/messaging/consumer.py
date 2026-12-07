@@ -38,9 +38,12 @@ class MediaWorker:
         if not generated.content:
             raise ValueError("Provider returned an empty image")
         file_info = self.file_client.upload(
-            content=generated.content, content_type=generated.content_type,
-            task_id=task.task_id, run=task.run,
-        )
+            content=generated.content,
+            content_type=generated.content_type,
+            task_id=task.task_id,
+            campaign_id=task.campaign_id,
+            company_id=task.company_id,
+            run=task.run,)
         elapsed = time.monotonic() - started
         if elapsed > settings.image_watchdog_seconds:
             raise TimeoutError(f"Image attempt exceeded {settings.image_watchdog_seconds}s including File Service upload")

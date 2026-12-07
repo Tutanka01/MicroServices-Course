@@ -19,7 +19,7 @@ def sample(attempt=1):
         "companyId": "company-1",
         "attempt": attempt,
         "correlationId": "corr-1",
-        "run": "run-1",
+        "run": 1,
         "channel": "LINKEDIN",
         "assetKind": "IMAGE",
         "input": {"prompt": "Test image", "format": "png"},
