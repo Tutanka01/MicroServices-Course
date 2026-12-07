@@ -65,7 +65,7 @@ async def advance_job(session: AsyncSession, job_id: str) -> None:
             packaging.run += 1
             packaging.status = TaskStatus.PENDING.value
             packaging.attempt = 0
-            packaging.output_file_ids = packaging.error_code = packaging.error_message = None
+            packaging.output_files = packaging.error_code = packaging.error_message = None
             packaging.dispatched_at = packaging.finished_at = None
         log.info("job_packaging", job_id=job.id)
         return

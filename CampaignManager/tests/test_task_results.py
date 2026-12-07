@@ -96,7 +96,7 @@ def test_success_records_the_output_and_the_first_asset() -> None:
 
     text = tasks["t_text"]
     assert text.status == "SUCCEEDED"
-    assert text.output_file_ids == ["fil_out"]
+    assert text.output_files == [ASSET]
     assert text.finished_at is not None
     assert tasks["t_img"].status == "SUCCEEDED"
     assert job.first_asset_at is not None
@@ -132,7 +132,7 @@ def test_a_late_success_never_overrides_a_failure_and_its_files_are_deleted() ->
     tasks, _, files = _run(_event(), text={"status": "FAILED", "error_code": "TIMEOUT"})
 
     assert tasks["t_text"].status == "FAILED"
-    assert tasks["t_text"].output_file_ids is None
+    assert tasks["t_text"].output_files is None
     assert files.deletes == [("org_1", "t_text", 1)]
 
 

@@ -118,10 +118,10 @@ def test_all_assets_succeed_then_the_package_finishes_the_job() -> None:
     assert message["input"]["assets"] == [
         {"taskId": "t_text", "taskType": "TEXT_GENERATION", "channel": "LINKEDIN",
          "assetKind": "POST", "status": "SUCCEEDED", "guidelineVersion": "v2",
-         "fileId": "fil_text"},
+         "fileId": "fil_text", "contentType": "text/markdown", "sizeBytes": 9},
         {"taskId": "t_img", "taskType": "MEDIA_GENERATION", "channel": "LINKEDIN",
          "assetKind": "IMAGE", "status": "SUCCEEDED", "guidelineVersion": "v2",
-         "fileId": "fil_img"},
+         "fileId": "fil_img", "contentType": "image/png", "sizeBytes": 99},
     ]  # fmt: skip
     assert job.status == "SUCCEEDED"
     assert job.package_file_id == "fil_zip"

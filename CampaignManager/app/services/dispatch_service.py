@@ -193,6 +193,7 @@ async def build_package_message(session: AsyncSession, job: Job, task: Task) -> 
     for asset in assets:
         succeeded = asset.status == TaskStatus.SUCCEEDED.value
         code, message = asset.error_code, asset.error_message
+        output = (asset.output_files or [{}])[0] if succeeded else {}
         items.append(
             PackageAsset(
                 task_id=asset.id,
@@ -201,7 +202,9 @@ async def build_package_message(session: AsyncSession, job: Job, task: Task) -> 
                 asset_kind=asset.asset_kind,
                 status=TaskStatus.SUCCEEDED.value if succeeded else TaskStatus.FAILED.value,
                 guideline_version=(job.guideline_versions or {}).get(asset.channel),
-                file_id=(asset.output_file_ids or [None])[0] if succeeded else None,
+                file_id=output.get("fileId"),
+                content_type=output.get("contentType"),
+                size_bytes=output.get("sizeBytes"),
                 error=None
                 if succeeded
                 else PackageAssetError(

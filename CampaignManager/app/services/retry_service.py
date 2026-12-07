@@ -67,7 +67,7 @@ async def retry_job(
         task.run += 1
         task.status = TaskStatus.PENDING.value
         task.attempt = 0
-        task.output_file_ids = task.error_code = task.error_message = None
+        task.output_files = task.error_code = task.error_message = None
         task.dispatched_at = task.finished_at = None
     ASSETS_RETRIED.inc(len(selected))
     return job

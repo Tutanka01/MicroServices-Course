@@ -159,10 +159,25 @@ def test_package_request_lists_failed_assets_with_their_error() -> None:
     assert "fileId" not in asset
 
 
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"status": "SUCCEEDED", "file_id": "fil_2", "content_type": "text/markdown"},
+        {"status": "SUCCEEDED", "file_id": "fil_2", "size_bytes": 812},
+        {"status": "FAILED"},
+    ],
+)
+def test_a_package_asset_needs_the_details_of_its_status(details: dict) -> None:
+    with pytest.raises(ValidationError):
+        PackageAsset(task_id="tsk_2", task_type="TEXT_GENERATION", channel="WEB",
+                     asset_kind="POST", guideline_version="v1", **details)  # fmt: skip
+
+
 def test_package_request_is_limited_to_50_assets() -> None:
     asset = PackageAsset(
         task_id="tsk_2", task_type="TEXT_GENERATION", channel="WEB", asset_kind="POST",
         status="SUCCEEDED", guideline_version="v1", file_id="fil_2",
+        content_type="text/markdown", size_bytes=812,
     )  # fmt: skip
     with pytest.raises(ValidationError):
         PackageInput(

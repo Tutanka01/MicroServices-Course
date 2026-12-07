@@ -92,7 +92,7 @@ class TaskResults:
             return None
         if event.message_type == SUCCEEDED and event.assets:
             task.status = TaskStatus.SUCCEEDED.value
-            task.output_file_ids = [asset.file_id for asset in event.assets]
+            task.output_files = [a.model_dump(mode="json", by_alias=True) for a in event.assets]
             task.error_code = task.error_message = None
             if task.task_type == TaskType.PACKAGING.value:
                 package = next((a for a in event.assets if a.kind == PACKAGE_KIND), event.assets[0])

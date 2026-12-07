@@ -114,7 +114,9 @@ class Task(Base):
     attempt: Mapped[int] = mapped_column(Integer, default=0)
     # A retry keeps the task id, raises run and resets attempt to 1.
     run: Mapped[int] = mapped_column(Integer, default=1)
-    output_file_ids: Mapped[list | None] = mapped_column(JSON)
+    # Assets of the accepted result, as the worker sent them: fileId, kind, contentType,
+    # sizeBytes. The package request needs all of them.
+    output_files: Mapped[list | None] = mapped_column(JSON)
     error_code: Mapped[str | None] = mapped_column(String)
     error_message: Mapped[str | None] = mapped_column(Text)
     dispatched_at: Mapped[datetime | None]

@@ -157,6 +157,20 @@ class PackageAsset(_Model):
     size_bytes: int | None = Field(default=None, ge=1)
     error: PackageAssetError | None = None
 
+    @model_validator(mode="after")
+    def _details_match_status(self) -> "PackageAsset":
+        # The generation worker rejects a delivered asset without its file details
+        # (campaign.package.requested.schema.json), which would fail the whole job.
+        if self.status == "SUCCEEDED" and None in (
+            self.file_id,
+            self.content_type,
+            self.size_bytes,
+        ):
+            raise ValueError("a SUCCEEDED asset needs fileId, contentType and sizeBytes")
+        if self.status == "FAILED" and self.error is None:
+            raise ValueError("a FAILED asset needs an error")
+        return self
+
 
 class PackageInput(_Model):
     campaign_name: Text
