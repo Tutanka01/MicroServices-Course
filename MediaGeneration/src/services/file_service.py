@@ -1,68 +1,135 @@
 import hashlib
 import requests
-from src.config.settings import settings
+
+from src.config import settings
+
+
+ALLOWED_CONTENT_TYPES = {"image/png"}
+
 
 class FileServiceError(RuntimeError):
-    pass
+    def __init__(self, message, retryable=True, status_code=None):
+        super().__init__(message)
+        self.retryable = retryable
+        self.status_code = status_code
 
-def upload_generated_file(
-    content: bytes,
-    content_type: str,
-    extension: str,
-    task_id: str,
-    run: str | int,
-) -> dict:
-    if len(content) > settings.max_file_size_bytes:
-        raise FileServiceError(
-            f"Generated file is {len(content)} bytes; maximum is {settings.max_file_size_bytes} bytes."
-        )
 
-    digest = hashlib.sha256(content).hexdigest()
-    headers = {
-        "Content-Type": content_type,
-        "Content-Length": str(len(content)),
-        "X-Content-SHA256": digest,
-        # Header names for taskId/run must be confirmed against the File Service OpenAPI.
-        "X-Task-Id": str(task_id),
-        "X-Task-Run": str(run),
-    }
-    if settings.file_service_token:
-        headers["Authorization"] = f"Bearer {settings.file_service_token}"
+class FileServiceClient:
 
-    url = f"{settings.file_service_url}{settings.file_service_upload_path}"
-    try:
-        response = requests.post(
-            url,
-            params={"taskId": task_id, "run": run},
-            headers=headers,
-            data=content,  # Raw bytes; intentionally NOT multipart/form-data.
-            timeout=settings.file_service_timeout_seconds,
-        )
-    except requests.RequestException as exc:
-        raise FileServiceError(f"File Service request failed: {exc}") from exc
+    def __init__(self, session=None):
+        self.session = session or requests.Session()
 
-    if response.status_code not in (200, 201):
-        raise FileServiceError(
-            f"File Service returned HTTP {response.status_code}: {response.text[:500]}"
-        )
+    def upload(
+        self,
+        *,
+        content: bytes,
+        content_type: str,
+        task_id: str,
+        campaign_id: str,
+        company_id: str,
+        run: str,
+    ) -> dict:
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise FileServiceError(
+                f"Unsupported content type: {content_type}",
+                False,
+            )
 
-    try:
-        data = response.json()
-    except ValueError as exc:
-        raise FileServiceError("File Service response was not valid JSON.") from exc
+        if len(content) > settings.max_file_size:
+            raise FileServiceError(
+                "Generated file exceeds 100 MiB limit",
+                False,
+            )
 
-    file_id = data.get("fileId") or data.get("id")
-    returned_content_type = data.get("contentType")
-    size_bytes = data.get("sizeBytes")
-    if not file_id or not returned_content_type or size_bytes is None:
-        raise FileServiceError(
-            "File Service response must provide fileId (or id), contentType and sizeBytes. "
-            "Adjust this adapter to the exact OpenAPI schema."
-        )
+        digest = hashlib.sha256(content).hexdigest()
+        url = settings.file_service_base_url + settings.file_service_upload_path
 
-    return {
-        "fileId": file_id,
-        "contentType": returned_content_type,
-        "sizeBytes": int(size_bytes),
-        "created": response.status_code == 201,
-    }
+        headers = {
+            "Content-Type": content_type,
+            "Content-Length": str(len(content)),
+            "X-Content-SHA256": digest,
+            "Accept": "application/json",
+        }
+
+        if settings.file_service_token:
+            headers["Authorization"] = f"Bearer {settings.file_service_token}"
+
+        params = {
+            "companyId": company_id,
+            "kind": "asset",
+            "campaignId": campaign_id,
+            "taskId": task_id,
+            "run": run,
+        }
+
+        try:
+            response = self.session.post(
+                url,
+                params=params,
+                data=content,
+                headers=headers,
+                timeout=(
+                    min(5, settings.active_file_timeout),
+                    settings.active_file_timeout,
+                ),
+            )
+        except requests.RequestException as exc:
+            raise FileServiceError(
+                f"File Service request failed: {exc}",
+                True,
+            ) from exc
+
+        if response.status_code >= 500 or response.status_code in (408, 429):
+            raise FileServiceError(
+                f"Temporary File Service error {response.status_code}",
+                True,
+                response.status_code,
+            )
+
+        if response.status_code not in (200, 201):
+            raise FileServiceError(
+                f"File Service rejected upload ({response.status_code}): "
+                f"{response.text[:400]}",
+                False,
+                response.status_code,
+            )
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise FileServiceError(
+                "File Service returned invalid JSON",
+                True,
+                response.status_code,
+            ) from exc
+
+        file_id = data.get("fileId") or data.get("id")
+        content_type_out = data.get("contentType")
+        size = data.get("sizeBytes")
+
+        if not file_id or content_type_out != content_type or size is None:
+            raise FileServiceError(
+                "Response must contain fileId, contentType and sizeBytes",
+                False,
+                response.status_code,
+            )
+
+        try:
+            size = int(size)
+        except (TypeError, ValueError) as exc:
+            raise FileServiceError(
+                "Invalid sizeBytes in File Service response",
+                False,
+            ) from exc
+
+        if size != len(content):
+            raise FileServiceError(
+                "File Service sizeBytes differs from uploaded content",
+                False,
+            )
+
+        return {
+            "fileId": str(file_id),
+            "contentType": content_type_out,
+            "sizeBytes": size,
+        }

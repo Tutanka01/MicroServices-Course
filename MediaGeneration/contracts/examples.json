@@ -1,0 +1,82 @@
+{
+  "mediaTask": {
+    "messageId": "msg-001",
+    "messageType": "campaign.media.task",
+    "schemaVersion": "1.0",
+    "jobId": "job-001",
+    "taskId": "task-media-linkedin-001",
+    "campaignId": "campaign-001",
+    "companyId": "company-001",
+    "attempt": 0,
+    "correlationId": "corr-001",
+    "run": 1,
+    "channel": "LINKEDIN",
+    "assetKind": "IMAGE",
+    "input": {
+      "prompt": "A professional visual introducing a sustainable industrial technology solution",
+      "format": "png",
+      "analysis": {
+        "summary": "Focus on energy efficiency and industrial innovation"
+      },
+      "brandProfileVersion": "v3",
+      "guidelineVersion": "linkedin-v2"
+    }
+  },
+  "taskStarted": {
+    "messageId": "event-001",
+    "messageType": "campaign.task.started",
+    "schemaVersion": "1.0",
+    "jobId": "job-001",
+    "taskId": "task-media-linkedin-001",
+    "campaignId": "campaign-001",
+    "companyId": "company-001",
+    "attempt": 0,
+    "correlationId": "corr-001",
+    "run": 1,
+    "status": "STARTED",
+    "taskType": "MEDIA",
+    "assetKind": "IMAGE",
+    "channel": "LINKEDIN"
+  },
+  "taskSucceeded": {
+    "messageId": "event-002",
+    "messageType": "campaign.task.succeeded",
+    "schemaVersion": "1.0",
+    "jobId": "job-001",
+    "taskId": "task-media-linkedin-001",
+    "campaignId": "campaign-001",
+    "companyId": "company-001",
+    "attempt": 0,
+    "correlationId": "corr-001",
+    "run": 1,
+    "status": "SUCCEEDED",
+    "output": {
+      "fileId": "file-123",
+      "contentType": "image/png",
+      "sizeBytes": 10818,
+      "assetKind": "IMAGE",
+      "channel": "LINKEDIN"
+    },
+    "error": null
+  },
+  "taskFailed": {
+    "messageId": "event-003",
+    "messageType": "campaign.task.failed",
+    "schemaVersion": "1.0",
+    "jobId": "job-001",
+    "taskId": "task-media-linkedin-001",
+    "campaignId": "campaign-001",
+    "companyId": "company-001",
+    "attempt": 0,
+    "correlationId": "corr-001",
+    "run": 1,
+    "status": "FAILED",
+    "output": null,
+    "error": {
+      "code": "PROVIDER_TIMEOUT",
+      "message": "Image provider exceeded configured timeout",
+      "retryable": true
+    },
+    "nextAttempt": 1
+  }
+}
