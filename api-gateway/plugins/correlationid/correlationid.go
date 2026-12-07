@@ -10,12 +10,16 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// maxLength and the allowed characters (letters, digits, - and _) are the Campaign Manager's
-// rule, so a service never replaces an ID that the gateway kept.
-const maxLength = 64
+// maxLength and allowed are the Campaign Manager's rule, so a service never replaces an ID
+// that the gateway kept.
+const (
+	maxLength = 64
+	allowed   = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+)
 
 // Config is the configuration of the middleware in dynamic/middlewares.yml.
 type Config struct {
@@ -57,11 +61,10 @@ func Valid(id string) bool {
 	if id == "" || len(id) > maxLength {
 		return false
 	}
+	// A lookup in a string, not a switch with several conditions per case: Yaegi (the
+	// interpreter Traefik runs plugins with) got that switch wrong and refused every ID.
 	for i := 0; i < len(id); i++ {
-		c := id[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
-		default:
+		if strings.IndexByte(allowed, id[i]) < 0 {
 			return false
 		}
 	}
