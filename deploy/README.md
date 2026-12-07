@@ -19,6 +19,10 @@ On Windows, run `scripts\dev-setup.cmd` instead of the first line: same files, P
 Then open <http://localhost:8080> (frontend and public API). RabbitMQ management:
 <http://localhost:15672>.
 
+Check the whole flow with `sh scripts/e2e.sh`: it registers a new account and runs one campaign,
+from the brief to the ZIP download, through the gateway only. CI runs it on every push and pull
+request to `main` (`.github/workflows/e2e.yml`).
+
 Stop with `docker compose down` (keeps the data), or `docker compose down -v` to delete the
 volumes (databases, MinIO, broker state).
 

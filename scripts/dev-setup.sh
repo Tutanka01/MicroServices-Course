@@ -4,7 +4,8 @@
 #
 #   sh scripts/dev-setup.sh
 #
-# Needs openssl. Run it again at any time: it only creates what is missing.
+# On Windows: scripts\dev-setup.cmd (scripts/dev-setup.ps1 writes the same files; keep them in step).
+# Needs openssl and jq. Run it again at any time: it only creates what is missing.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -54,9 +55,10 @@ for user in $(jq -r '.users[].name' "$definitions"); do
 		"$work/definitions.json" >"$work/next.json"
 	mv "$work/next.json" "$work/definitions.json"
 done
-umask 022 # read by the rabbitmq user of the container
 cp "$work/definitions.json" deploy/rabbitmq/definitions.local.json
-umask 077
+# Read by the rabbitmq user of the container (bind mounts keep the host permissions). An explicit
+# chmod: cp gives a new file the mode of its source (600 here) and keeps the mode of an old one.
+chmod 644 deploy/rabbitmq/definitions.local.json
 echo "wrote deploy/rabbitmq/definitions.local.json from $definitions (broker passwords in .env, not shown)"
 
 # 3. JWT key pair of the auth service: private key for auth-company only, public key for the others.
