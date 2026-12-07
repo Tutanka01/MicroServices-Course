@@ -73,7 +73,8 @@ jobs:
         run: >-
           sha256sum .env auth-service/keys/jwt_private.pem auth-service/keys/jwt_public.pem
           CampaignManager/.env.campaign-manager campaign-generation-worker/.env.generation-worker
-          WebFrontEnd/.env >"$RUNNER_TEMP/before.sha256"
+          WebFrontEnd/.env api-gateway/certs/tls.crt api-gateway/certs/tls.key
+          >"$RUNNER_TEMP/before.sha256"
 
       - name: Run the setup script again
         shell: cmd

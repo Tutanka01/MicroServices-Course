@@ -8,7 +8,9 @@
 #     (used by depends_on below). The service connects as the `campaign-manager` user;
 #   - the services auth-company, file-service and best-practices on port 8080
 #     (or set AUTH_BASE_URL, FILES_BASE_URL and GUIDELINES_BASE_URL in the env file);
-#   - a Traefik gateway with the Docker provider on `backend`;
+#   - the gateway built from api-gateway/ (Docker provider on `backend`). It defines the
+#     middlewares rate-limit-user@file and body-limit@file used below; without them Traefik
+#     does not serve this router at all;
 #   - the public key of the auth service as a file, mounted read-only (CM_JWT_KEY_FILE below);
 #   - CampaignManager/.env.campaign-manager, never committed (git-ignored there by `.env.*`),
 #     copied from CampaignManager/.env.example. It must set at least
@@ -57,6 +59,9 @@ services:
       # Only the public prefix is routed. Never add /health or /metrics. No `entrypoints`:
       # the gateway serves routers on HTTPS by default and port 80 only redirects.
       traefik.http.routers.campaign-manager.rule: PathPrefix(`/api/v1/campaigns`)
+      # Gateway middlewares (api-gateway/traefik/dynamic/middlewares.yml): 20 requests/s per
+      # token, burst 40 (every route here needs one), and 413 at the edge over 21 MiB.
+      traefik.http.routers.campaign-manager.middlewares: rate-limit-user@file,body-limit@file
       traefik.http.services.campaign-manager.loadbalancer.server.port: "8080"
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.path: /health/ready
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.interval: 5s

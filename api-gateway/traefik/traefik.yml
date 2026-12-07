@@ -51,9 +51,12 @@ providers:
 # Every request to a service (SAD Table 13): a service that takes longer than 30 s to start
 # answering gives a 504. The timer starts once the request is forwarded, so the upload time
 # counts against websecure's readTimeout above, not against these 30 s.
+# dialTimeout: a replica that has just died stops answering. After 2 s the retry middleware of
+# the service (file-service) sends the request to another replica (file-service/scripts/smoke.sh
+# --kill), instead of making the client wait.
 serversTransport:
   forwardingTimeouts:
-    dialTimeout: 5s
+    dialTimeout: 2s
     responseHeaderTimeout: 30s
     idleConnTimeout: 90s
 

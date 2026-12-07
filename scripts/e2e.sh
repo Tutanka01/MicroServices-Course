@@ -6,11 +6,15 @@
 # Needs the stack running (sh scripts/dev-setup.sh && docker compose up -d --build) and
 # curl, jq, unzip, python3. Each run creates its own random account, so it can run again.
 #
-#   sh scripts/e2e.sh                     # gateway on http://127.0.0.1:8080
-#   GATEWAY=http://host:port sh scripts/e2e.sh
+#   sh scripts/e2e.sh                     # gateway on https://127.0.0.1, redirect on :8080
+#   GATEWAY=https://host:port GATEWAY_HTTP=http://host:port sh scripts/e2e.sh
+#
+# The gateway certificate is self-signed (scripts/dev-setup.sh): curl trusts only that one.
 set -eu
 
-G=${GATEWAY:-http://127.0.0.1:8080}
+G=${GATEWAY:-https://127.0.0.1}
+G_HTTP=${GATEWAY_HTTP:-http://127.0.0.1:8080}
+CACERT=${E2E_CACERT:-$(cd "$(dirname "$0")/.." && pwd)/api-gateway/certs/tls.crt}
 READY_TIMEOUT=${E2E_READY_TIMEOUT:-240} # seconds for the stack to answer
 FLOW_TIMEOUT=${E2E_FLOW_TIMEOUT:-180}   # seconds for the analysis, then for the job
 work=$(mktemp -d)
@@ -26,7 +30,8 @@ fail() {
 call() {
 	method=$1 path=$2 expected=$3
 	shift 3
-	status=$(curl -s -o "$work/body" -w '%{http_code}' -X "$method" "$@" "$G$path") || status=000
+	status=$(curl -s --cacert "$CACERT" -o "$work/body" -w '%{http_code}' -X "$method" "$@" "$G$path") ||
+		status=000
 	if [ "$status" != "$expected" ]; then
 		echo "$method $path: expected $expected, got $status" >&2
 		head -c 500 "$work/body" >&2 || true
@@ -42,12 +47,20 @@ for route in "GET /api/v1/auth/login 405" "GET /api/v1/company/profile 401" \
 	"GET /api/v1/guidelines/LINKEDIN 401" "GET /api/v1/campaigns 401" \
 	"GET /api/v1/files/x/download 400" "GET / 200"; do
 	set -- $route
-	until [ "$(curl -s -o /dev/null -w '%{http_code}' -X "$1" "$G$2")" = "$3" ]; do
+	until [ "$(curl -s --cacert "$CACERT" -o /dev/null -w '%{http_code}' -X "$1" "$G$2")" = "$3" ]; do
 		[ "$(date +%s)" -lt "$deadline" ] || fail "$1 $2 never answered $3"
 		sleep 2
 	done
 	echo "ok  $1 $2 -> $3"
 done
+
+# HTTP only redirects to HTTPS, keeping the path (the gateway's own tests cover the rest).
+redirect=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$G_HTTP/api/v1/campaigns?x=1")
+case $redirect in
+"301 https://127.0.0.1/api/v1/campaigns?x=1" | "308 https://127.0.0.1/api/v1/campaigns?x=1") ;;
+*) fail "GET $G_HTTP/api/v1/campaigns: expected a redirect to HTTPS, got '$redirect'" ;;
+esac
+echo "ok  GET $G_HTTP/ -> HTTPS"
 
 # 2. Account (auth-company).
 step "register and login"

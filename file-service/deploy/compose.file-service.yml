@@ -18,9 +18,9 @@
 #     `sh file-service/deploy/minio/gen-dev-env.sh file-service/.env.file-service` writes one
 #     with random values. Pass it to compose with `--env-file` (the ${...} below are read from it).
 #
-# Recommended on the gateway, checked with file-service/scripts/smoke.sh --kill: a short dial
-# timeout (`--serversTransport.forwardingTimeouts.dialTimeout=2s`), so that a request sent to a
-# replica that has just died is retried on the other one instead of waiting 30 s.
+# Needed on the gateway, checked with file-service/scripts/smoke.sh --kill: a short dial timeout
+# (serversTransport.forwardingTimeouts.dialTimeout: 2s, set in api-gateway/traefik/traefik.yml),
+# so that a request sent to a replica that has just died is retried on the other one quickly.
 #
 # Prometheus must scrape every replica, not the service name once:
 #   scrape_configs:

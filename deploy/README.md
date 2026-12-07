@@ -8,7 +8,7 @@ file-service, generation-worker and campaign-manager keep their own snippet in t
 ## First run
 
 ```sh
-sh scripts/dev-setup.sh        # .env, broker passwords, JWT keys, env files (never overwrites)
+sh scripts/dev-setup.sh        # .env, broker passwords, JWT and TLS keys, env files (never overwrites)
 docker compose up -d --build
 docker compose ps              # every service healthy after ~30 s
 ```
@@ -16,8 +16,27 @@ docker compose ps              # every service healthy after ~30 s
 On Windows, run `scripts\dev-setup.cmd` instead of the first line: same files, PowerShell only
 (no `openssl`, no `jq`). See "Windows" in the [root README](../README.md#windows).
 
-Then open <http://localhost:8080> (frontend and public API). RabbitMQ management:
+Then open <https://localhost> (frontend and public API). RabbitMQ management:
 <http://localhost:15672>.
+
+## HTTPS
+
+The gateway is the image of `api-gateway/`: HTTPS only, timeouts, rate limits, access log,
+metrics and `X-Correlation-ID` (see [api-gateway/README.md](../api-gateway/README.md)).
+
+- It serves `https://localhost` on port 443 (`BRIGHTFIELD_HTTPS_PORT`). Port 8080
+  (`BRIGHTFIELD_HTTP_PORT`) only redirects to `https://localhost/`.
+- If port 443 is taken on your machine, set `BRIGHTFIELD_HTTPS_PORT=8443` in `.env` and
+  `VITE_API_BASE_URL=https://localhost:8443` in `WebFrontEnd/.env`, then open
+  <https://localhost:8443> directly: the redirect from port 8080 still points to port 443.
+- The certificate is self-signed for `localhost` and `127.0.0.1`, valid 30 days, in
+  `api-gateway/certs/` (git-ignored). The setup script writes it, and writes a new one when it
+  expires within a day. The browser warns about it once; `curl` needs
+  `--cacert api-gateway/certs/tls.crt`.
+- **Checkouts set up before HTTPS:** `WebFrontEnd/.env` still says `http://localhost:8080`, and
+  the browser blocks those calls (mixed content). Delete `WebFrontEnd/.env`, run the setup
+  script again, then `docker compose up -d --build`.
+- Metrics (`:8082/metrics`) stay on the `backend` network, for Prometheus only.
 
 Check the whole flow with `sh scripts/e2e.sh`: it registers a new account and runs one campaign,
 from the brief to the ZIP download, through the gateway only. CI runs it on every push and pull
@@ -30,7 +49,7 @@ volumes (databases, MinIO, broker state).
 
 | Service | Replicas | Public routes (through the gateway) | Owner of its config |
 |---|---|---|---|
-| gateway (Traefik v3.6) | 1 | port 8080 on 127.0.0.1 | this file |
+| gateway (Traefik v3.6) | 1 | ports 443 and 8080 (redirect) on 127.0.0.1 | `api-gateway/` |
 | rabbitmq | 1 | management UI on 127.0.0.1:15672 | `message-broker/` |
 | auth-company | 1 | `/api/v1/auth`, `/api/v1/company` | this file |
 | best-practices | 1 | `/api/v1/guidelines`, `/api/v1/admin/guidelines` | this file |

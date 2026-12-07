@@ -8,7 +8,7 @@
 #   CampaignManager/deploy/compose.campaign-manager.yml
 #
 # First run: sh scripts/dev-setup.sh, then fill the broker passwords it lists.
-# Then: docker compose up -d --build. See deploy/README.md.
+# Then: docker compose up -d --build, and open https://localhost. See deploy/README.md.
 name: brightfield
 
 services:
@@ -16,21 +16,21 @@ services:
 
   # The only entry point: the public routes of each service (labels below and in the snippets).
   # /internal, /health and /metrics are never routed.
+  # The image of api-gateway/ (Traefik v3.6): HTTPS, timeouts, rate limits, access log, metrics
+  # and X-Correlation-ID. All its settings are in api-gateway/traefik/, none here.
   gateway:
-    # v3.6 or newer: the Docker provider of older releases cannot talk to Docker Engine 29.
-    image: traefik:v3.6
-    command:
-      - --providers.docker=true
-      - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=backend
-      - --entrypoints.web.address=:80
-      # A killed replica stops answering: retry quickly on the other one (file-service smoke test).
-      - --serversTransport.forwardingTimeouts.dialTimeout=2s
-      - --ping=true
+    build:
+      context: ./api-gateway
+    image: brightfield/api-gateway:dev
     ports:
+      # Port 80 only redirects to https://<host>/, which is port 443. With another HTTPS port
+      # (BRIGHTFIELD_HTTPS_PORT, when 443 is taken), open https://localhost:<port> directly.
       - "127.0.0.1:${BRIGHTFIELD_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${BRIGHTFIELD_HTTPS_PORT:-443}:443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Self-signed certificate for localhost, written by scripts/dev-setup.sh (git-ignored).
+      - ./api-gateway/certs:/certs:ro
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 5s
@@ -207,8 +207,9 @@ services:
     networks: [backend]
     labels:
       traefik.enable: "true"
-      # Everything that no API router takes (lowest priority).
-      traefik.http.routers.web-frontend.rule: PathPrefix(`/`)
+      # Everything that no API router takes (lowest priority). An unknown /api/ path is a 404,
+      # not the web app.
+      traefik.http.routers.web-frontend.rule: PathPrefix(`/`) && !PathPrefix(`/api/`)
       traefik.http.routers.web-frontend.priority: "1"
       traefik.http.services.web-frontend.loadbalancer.server.port: "80"
 
