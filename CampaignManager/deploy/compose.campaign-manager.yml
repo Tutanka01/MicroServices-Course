@@ -54,9 +54,9 @@ services:
       autoheal: "true"
       traefik.enable: "true"
       traefik.docker.network: backend
-      # Only the public prefix is routed. Never add /health or /metrics.
+      # Only the public prefix is routed. Never add /health or /metrics. No `entrypoints`:
+      # the gateway serves routers on HTTPS by default and port 80 only redirects.
       traefik.http.routers.campaign-manager.rule: PathPrefix(`/api/v1/campaigns`)
-      traefik.http.routers.campaign-manager.entrypoints: web
       traefik.http.services.campaign-manager.loadbalancer.server.port: "8080"
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.path: /health/ready
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.interval: 5s
