@@ -18,13 +18,13 @@ def test_http_only_redirects_permanently_to_https():
     assert redirect == {"to": "websecure", "scheme": "https", "permanent": True}
 
 
-def test_https_is_the_default_entrypoint_with_tls_and_security_headers():
+def test_https_is_the_default_entrypoint_with_tls_headers_and_an_ip_limit():
     websecure = CONFIG["entryPoints"]["websecure"]
 
     # asDefault: routers that name no entrypoint (the services' labels) are served on 443 only.
     assert websecure["asDefault"] is True
     assert websecure["http"]["tls"] == {}
-    assert websecure["http"]["middlewares"] == ["security-headers@file"]
+    assert websecure["http"]["middlewares"] == ["security-headers@file", "rate-limit-ip@file"]
 
 
 def test_the_internal_entrypoint_is_never_a_default():
@@ -61,3 +61,17 @@ def test_logs_are_json():
 
 def test_traefik_does_not_call_home():
     assert CONFIG["global"] == {"checkNewVersion": False, "sendAnonymousUsage": False}
+
+
+def test_a_service_has_30_seconds_to_answer():
+    timeouts = CONFIG["serversTransport"]["forwardingTimeouts"]
+
+    assert timeouts["responseHeaderTimeout"] == "30s"
+    assert timeouts["dialTimeout"] == "5s"
+
+
+def test_a_20_mib_upload_on_a_slow_link_is_not_cut():
+    # Traefik's default readTimeout (60 s) covers the whole body.
+    transport = CONFIG["entryPoints"]["websecure"]["transport"]
+
+    assert transport["respondingTimeouts"]["readTimeout"] == "300s"

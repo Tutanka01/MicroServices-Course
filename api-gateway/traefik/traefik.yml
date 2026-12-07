@@ -23,8 +23,14 @@ entryPoints:
     asDefault: true
     http:
       tls: {}  # certificate and TLS options in dynamic/tls.yml
-      middlewares:
-        - security-headers@file  # dynamic/middlewares.yml, on every HTTPS answer
+      middlewares:  # dynamic/middlewares.yml, on every route
+        - security-headers@file
+        - rate-limit-ip@file
+    # Time to receive the whole request, body included. Traefik's default is 60 s, which cuts
+    # a 20 MiB brief on links slower than about 3 Mbit/s; 300 s allows about 0.6 Mbit/s.
+    transport:
+      respondingTimeouts:
+        readTimeout: 300s
   # Internal only: ping now, Prometheus metrics later. Never published by compose.
   metrics:
     address: ":8082"
@@ -40,6 +46,15 @@ providers:
   file:
     directory: /etc/traefik/dynamic
     watch: true
+
+# Every request to a service (SAD Table 13): a service that takes longer than 30 s to start
+# answering gives a 504. The timer starts once the request is forwarded, so the upload time
+# counts against websecure's readTimeout above, not against these 30 s.
+serversTransport:
+  forwardingTimeouts:
+    dialTimeout: 5s
+    responseHeaderTimeout: 30s
+    idleConnTimeout: 90s
 
 # GET :8082/ping, used by `traefik healthcheck --ping` in the image HEALTHCHECK.
 ping:

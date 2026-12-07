@@ -9,7 +9,7 @@ Traefik v3.6 is the only public entry point of the platform. It is responsible f
 3. **Protection**: 30 s request timeout and a rate limit of 20 requests/s per user, burst 40 (Table 13).
 4. **Observability**: Prometheus metrics, JSON logs and `X-Correlation-ID` (Table 14).
 
-> Status: in progress. HTTPS, the image and the integration tests exist; routes, limits and metrics come next.
+> Status: in progress. HTTPS, routing, timeouts and rate limits work; metrics, access logs and the compose block come next.
 
 ## Requirements
 
@@ -66,7 +66,8 @@ Port 80 answers every request with a permanent redirect to HTTPS. Port 443 accep
 
 ### Integration tests
 
-`tests/integration/compose.yml` starts the image on `127.0.0.1:18080` and `127.0.0.1:18443` with two `traefik/whoami` containers: one routed on `/api/v1/test`, one without labels.
+`tests/integration/compose.yml` starts the image on `127.0.0.1:18080` and `127.0.0.1:18443` with `traefik/whoami` containers as fake services: one on `/api/v1/test`, one with the per-user limit and the body limit on `/api/v1/limited`, two replicas of one service on `/api/v1/replicas`, and one without labels.
+The timeout test waits 30 s.
 The tests are skipped unless `GATEWAY_IT=1`. On Windows (Git Bash, Docker Desktop running):
 
 ```sh
@@ -84,10 +85,42 @@ A service is routed by its own Docker labels. It must be on the network named ex
 labels:
   traefik.enable: "true"
   traefik.http.routers.<service>.rule: PathPrefix(`/api/v1/<prefix>`)
-  traefik.http.services.<service>.loadbalancer.server.port: "<port>"
+  # Only if every route of the service needs a token (see "Protection"):
+  traefik.http.routers.<service>.middlewares: rate-limit-user@file
+  traefik.http.services.<service>.loadbalancer.server.port: "8080"
+  traefik.http.services.<service>.loadbalancer.healthcheck.path: /health/ready
 ```
 
-Do not set `traefik.http.routers.<service>.entrypoints`: routers without it are served on HTTPS only, and a router on `web` is never reached because port 80 only redirects.
+- Do not set `traefik.http.routers.<service>.entrypoints`: routers without it are served on HTTPS only, and a router on `web` is never reached because port 80 only redirects.
+- The prefix is not stripped: the service receives the full path (`/api/v1/campaigns/...`).
+- Replicas of a service share its labels. Traefik balances them round robin and stops sending traffic to a replica whose health check fails, or whose Docker `HEALTHCHECK` is not healthy.
+
+Public routes (SAD Table 11):
+
+| Prefix | Service |
+|---|---|
+| `/api/v1/auth`, `/api/v1/company` | auth-company |
+| `/api/v1/campaigns` | campaign-manager |
+| `/api/v1/files` | file-service |
+| `/api/v1/guidelines`, `/api/v1/admin` | best-practices |
+| `/` | frontend |
+
+When several rules match, Traefik uses the longest one, so `/` only gets what no service claims. The frontend rule should be ``PathPrefix(`/`) && !PathPrefix(`/api/`)``, so an unknown API path answers 404 and not the web app.
+`/internal/*`, `/health/*` and `/metrics` are never routed.
+
+### Protection (SAD Table 13)
+
+| What | Where | Value | Answer |
+|---|---|---|---|
+| Timeout | every service (`serversTransport`) | 30 s until the service starts answering | 504 |
+| Upload time | `websecure` (`readTimeout`) | 300 s to receive the whole request | connection closed |
+| Rate limit per IP | every route (`rate-limit-ip`) | 100 requests/s, burst 200 | 429 with `Retry-After` |
+| Rate limit per user | routers that add `rate-limit-user` | 20 requests/s, burst 40, per `Authorization` header | 429 with `Retry-After` |
+| Body size | routers that add `body-limit` (campaign-manager) | 21 MiB: a 20 MiB brief plus multipart overhead | 413 |
+
+The per-user limit is only for routers where every request carries a token: without the header, all requests would share one bucket.
+Traefik does not validate the token, so the per-IP limit is the floor for everyone.
+`body-limit` buffers the response too, so it is not used on routes that serve downloads.
 
 ## Project layout
 

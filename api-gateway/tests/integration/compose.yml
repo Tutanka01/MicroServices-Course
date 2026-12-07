@@ -22,6 +22,37 @@ services:
       traefik.http.routers.it-backend.rule: PathPrefix(`/api/v1/test`)
       traefik.http.services.it-backend.loadbalancer.server.port: "80"
 
+  # Like the Campaign Manager: per-user rate limit and body limit on its own router.
+  limited:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.it-limited.rule: PathPrefix(`/api/v1/limited`)
+      traefik.http.routers.it-limited.middlewares: rate-limit-user@file,body-limit@file
+      traefik.http.services.it-limited.loadbalancer.server.port: "80"
+
+  # Two replicas of one service (same labels): round robin, and a replica whose health check
+  # fails gets no traffic. replica-a is published on loopback so the tests can make it fail
+  # (whoami: POST /health with a status code).
+  replica-a:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    ports:
+      - "127.0.0.1:18081:80"
+    labels: &replica
+      traefik.enable: "true"
+      traefik.http.routers.it-replicas.rule: PathPrefix(`/api/v1/replicas`)
+      traefik.http.services.it-replicas.loadbalancer.server.port: "80"
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.path: /health
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.interval: 1s
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.timeout: 1s
+
+  replica-b:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    labels: *replica
+
   # Never routed: no traefik.enable label (exposedByDefault is false).
   hidden:
     image: traefik/whoami:v1.12.0
