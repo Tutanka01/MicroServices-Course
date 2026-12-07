@@ -101,7 +101,6 @@ services:
       # Only the public prefix is routed: /internal/*, /health/* and /metrics
       # are not reachable through the gateway (D12).
       traefik.http.routers.file-service.rule: PathPrefix(`/api/v1/files`)
-      traefik.http.routers.file-service.entrypoints: web
       # A request sent to a replica that has just died is tried once more on
       # the other one (connection errors only, never on an HTTP answer).
       traefik.http.routers.file-service.middlewares: file-service-retry

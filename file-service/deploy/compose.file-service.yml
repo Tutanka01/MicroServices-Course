@@ -74,7 +74,6 @@ services:
       traefik.docker.network: backend
       # Only the public prefix is routed (D12). Never add /internal, /health or /metrics.
       traefik.http.routers.file-service.rule: PathPrefix(`/api/v1/files`)
-      traefik.http.routers.file-service.entrypoints: web
       traefik.http.routers.file-service.middlewares: file-service-retry
       # Connection errors only (a replica that died), never an HTTP answer.
       traefik.http.middlewares.file-service-retry.retry.attempts: "2"
