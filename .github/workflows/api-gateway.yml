@@ -42,6 +42,40 @@ jobs:
       - name: Test
         run: make test
 
+  integration:
+    name: integration (Docker)
+    runs-on: ubuntu-latest
+    env:
+      STACK: tests/integration/compose.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api-gateway/requirements*.txt
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Write a self-signed certificate
+        run: make cert
+
+      - name: Start the gateway and the fake backends
+        run: docker compose -f "$STACK" up -d --build --wait
+
+      - name: Integration tests
+        run: GATEWAY_IT=1 python -m pytest tests/integration -v
+
+      - name: Gateway logs
+        if: failure()
+        run: docker compose -f "$STACK" logs gateway
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f "$STACK" down
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest

@@ -1,0 +1,12 @@
+# Middlewares shared by every route. Referenced as <name>@file.
+
+http:
+  middlewares:
+    # Added to every HTTPS answer by the websecure entrypoint (traefik.yml).
+    security-headers:
+      headers:
+        stsSeconds: 31536000  # HSTS, one year
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: strict-origin-when-cross-origin

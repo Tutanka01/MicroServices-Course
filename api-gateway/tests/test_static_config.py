@@ -12,6 +12,26 @@ def test_entrypoints_are_http_https_and_an_internal_one():
     assert addresses == {"web": ":80", "websecure": ":443", "metrics": ":8082"}
 
 
+def test_http_only_redirects_permanently_to_https():
+    redirect = CONFIG["entryPoints"]["web"]["http"]["redirections"]["entryPoint"]
+
+    assert redirect == {"to": "websecure", "scheme": "https", "permanent": True}
+
+
+def test_https_is_the_default_entrypoint_with_tls_and_security_headers():
+    websecure = CONFIG["entryPoints"]["websecure"]
+
+    # asDefault: routers that name no entrypoint (the services' labels) are served on 443 only.
+    assert websecure["asDefault"] is True
+    assert websecure["http"]["tls"] == {}
+    assert websecure["http"]["middlewares"] == ["security-headers@file"]
+
+
+def test_the_internal_entrypoint_is_never_a_default():
+    assert "asDefault" not in CONFIG["entryPoints"]["metrics"]
+    assert "asDefault" not in CONFIG["entryPoints"]["web"]
+
+
 def test_only_labelled_containers_on_the_backend_network_are_routed():
     docker = CONFIG["providers"]["docker"]
 

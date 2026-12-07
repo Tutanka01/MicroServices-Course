@@ -7,10 +7,24 @@ global:
   sendAnonymousUsage: false
 
 entryPoints:
+  # Port 80 only redirects to HTTPS (E6/E7), permanently and keeping the path.
   web:
     address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  # HTTPS. asDefault: a router whose labels name no entrypoint is served here only, so the
+  # services do not set `entrypoints` (a router on `web` would never be reached).
   websecure:
     address: ":443"
+    asDefault: true
+    http:
+      tls: {}  # certificate and TLS options in dynamic/tls.yml
+      middlewares:
+        - security-headers@file  # dynamic/middlewares.yml, on every HTTPS answer
   # Internal only: ping now, Prometheus metrics later. Never published by compose.
   metrics:
     address: ":8082"
