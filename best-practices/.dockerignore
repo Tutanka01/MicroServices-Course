@@ -8,6 +8,9 @@ __pycache__/
 .env
 .env.*
 dev_keys/
+keys/
+*.pem
+*.key
 
 # Local database files
 data/
