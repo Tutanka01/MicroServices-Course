@@ -165,6 +165,9 @@ def to_profile_response(row: dict) -> BrandProfileResponse:
         mission=row["mission"],
         vision=row["vision"],
         background=row["background"],
+        website=row["website"],
+        audience=row["audience"],
+        tone=row["tone"],
         updatedAt=row["created_at"],
     )
 
