@@ -44,9 +44,7 @@ async def run() -> None:
     llm_timeout_seconds = float(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
 
     file_service_url = os.getenv("FILE_SERVICE_URL", "http://file-service:8080")
-    file_service_endpoint = os.getenv("FILE_SERVICE_ENDPOINT", "/api/v1/files")
     file_service_timeout_seconds = float(os.getenv("FILE_SERVICE_TIMEOUT_SECONDS", "30"))
-    file_service_upload_format = os.getenv("FILE_SERVICE_UPLOAD_FORMAT", "multipart")
 
     llm_client = LLMClient(
         base_url=llm_service_url,
@@ -55,9 +53,7 @@ async def run() -> None:
     )
     file_service_client = FileServiceClient(
         base_url=file_service_url,
-        endpoint=file_service_endpoint,
         timeout_seconds=file_service_timeout_seconds,
-        upload_format=file_service_upload_format,
     )
     consumer = AnalysisConsumer(
         rabbitmq_url=rabbitmq_url,
