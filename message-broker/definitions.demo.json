@@ -30,6 +30,12 @@
       "password_hash": "vSPwl8gAeoleOIcpYBPlhhld1tAGsxXCGB5lukG67wjVp9DH",
       "hashing_algorithm": "rabbit_password_hashing_sha256",
       "tags": []
+    },
+    {
+      "name": "media-worker",
+      "password_hash": "dkfXnRLO8MAtZEwGvxYIwylSiAsfa/lQu7IHDDAb1ZSfHlGe",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
     }
   ],
   "permissions": [
@@ -60,6 +66,13 @@
       "configure": "^$",
       "write": "^(amq\\.default|campaign\\.analysis|campaign\\.generation|campaign\\.media|campaign\\.package)$",
       "read": "^campaign\\.results$"
+    },
+    {
+      "user": "media-worker",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(campaign\\.results|campaign\\.retry)$",
+      "read": "^campaign\\.media$"
     }
   ],
   "exchanges": [
