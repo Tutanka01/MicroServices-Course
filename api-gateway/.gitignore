@@ -1,0 +1,21 @@
+# Python virtual environment and cache files
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and certificates (never upload these)
+.env
+.env.*
+!.env.example
+certs/
+*.pem
+*.key
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+
+# Local implementation notes (never upload)
+implementation.md

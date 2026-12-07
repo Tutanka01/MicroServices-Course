@@ -1,0 +1,40 @@
+# Middlewares of the gateway. Referenced as <name>@file.
+# security-headers and rate-limit-ip run on every route (websecure entrypoint, traefik.yml).
+# rate-limit-user and body-limit are added by a service to its own router, with the label
+#   traefik.http.routers.<service>.middlewares: rate-limit-user@file,body-limit@file
+
+http:
+  middlewares:
+    security-headers:
+      headers:
+        stsSeconds: 31536000  # HSTS, one year
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: strict-origin-when-cross-origin
+
+    # Floor for every client, logged in or not (login, register, frontend): per source IP.
+    # Above the per-user limit, because in the demo every user comes from the same host.
+    rate-limit-ip:
+      rateLimit:
+        average: 100
+        period: 1s
+        burst: 200
+
+    # SAD Table 13: 20 requests/s per user, burst 40, keyed by the Authorization header.
+    # Only on routers that always need a token: without the header every request would share
+    # one bucket. Traefik does not validate the token (the services do).
+    rate-limit-user:
+      rateLimit:
+        average: 20
+        period: 1s
+        burst: 40
+        sourceCriterion:
+          requestHeaderName: Authorization
+
+    # 413 at the edge for bodies over 21 MiB: a 20 MiB brief plus multipart overhead
+    # (the Campaign Manager answers its own 413 between 20 MiB and this limit).
+    # Router only: buffering also holds the response, which would slow file downloads.
+    body-limit:
+      buffering:
+        maxRequestBodyBytes: 22020096

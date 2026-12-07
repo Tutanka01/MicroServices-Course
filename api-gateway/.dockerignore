@@ -1,0 +1,4 @@
+# Send only the configuration: no certificates, keys, .env, tests or notes.
+*
+!traefik/
+traefik/**/README.md
