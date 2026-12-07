@@ -67,7 +67,7 @@ def test_a_service_has_30_seconds_to_answer():
     timeouts = CONFIG["serversTransport"]["forwardingTimeouts"]
 
     assert timeouts["responseHeaderTimeout"] == "30s"
-    assert timeouts["dialTimeout"] == "5s"
+    assert timeouts["dialTimeout"] == "2s"
 
 
 def test_a_20_mib_upload_on_a_slow_link_is_not_cut():
