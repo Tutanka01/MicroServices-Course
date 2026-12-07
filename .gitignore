@@ -1,0 +1,10 @@
+# Root settings of docker-compose.yml: holds the File Service secrets (scripts/dev-setup.sh)
+.env
+.env.tmp.*
+# message-broker/ definitions with the local broker passwords (scripts/dev-setup.sh)
+deploy/rabbitmq/definitions.local.json
+
+.DS_Store
+__pycache__/
+# Local Claude Code sessions and worktrees
+.claude/

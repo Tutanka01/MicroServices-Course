@@ -1,0 +1,229 @@
+# Brightfield: the whole platform on one machine (dev and demo).
+#
+# This file holds the shared infrastructure (networks, gateway, RabbitMQ, autoheal) and the
+# services that have no compose snippet of their own. The services that do keep it in their
+# folder, owned by their team, and are added through COMPOSE_FILE in the root .env:
+#   file-service/deploy/compose.file-service.yml          file-service, minio, minio-init
+#   campaign-generation-worker/deploy/compose.generation-worker.yml
+#   CampaignManager/deploy/compose.campaign-manager.yml
+#
+# First run: sh scripts/dev-setup.sh, then fill the broker passwords it lists.
+# Then: docker compose up -d --build. See deploy/README.md.
+name: brightfield
+
+services:
+  # --- Shared infrastructure ---------------------------------------------------------------
+
+  # The only entry point: the public routes of each service (labels below and in the snippets).
+  # /internal, /health and /metrics are never routed.
+  gateway:
+    # v3.6 or newer: the Docker provider of older releases cannot talk to Docker Engine 29.
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=backend
+      - --entrypoints.web.address=:80
+      # A killed replica stops answering: retry quickly on the other one (file-service smoke test).
+      - --serversTransport.forwardingTimeouts.dialTimeout=2s
+      - --ping=true
+    ports:
+      - "127.0.0.1:${BRIGHTFIELD_HTTP_PORT:-8080}:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [backend]
+
+  # Restarts the containers labelled autoheal=true when their HEALTHCHECK fails.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: "10"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    network_mode: none
+
+  # Topology, users and permissions come from message-broker/ (owned by the broker team).
+  # definitions.local.json is that file with local passwords (scripts/dev-setup.sh, git-ignored);
+  # BRIGHTFIELD_BROKER_DEFINITIONS=definitions.demo.json picks the demo retry delays.
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    volumes:
+      - ./deploy/rabbitmq/10-definitions.conf:/etc/rabbitmq/conf.d/10-definitions.conf:ro
+      - ./deploy/rabbitmq/definitions.local.json:/etc/rabbitmq/definitions.json:ro
+    ports:
+      # Management UI, for debugging only (log in with a user of the definitions).
+      - "127.0.0.1:${BRIGHTFIELD_RABBITMQ_UI_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks: [backend]
+
+  # --- Services without a snippet of their own --------------------------------------------
+
+  auth-company:
+    build:
+      context: ./auth-service
+    image: brightfield/auth-company:dev
+    environment:
+      DATABASE_PATH: /data/auth_db.sqlite3
+      JWT_PRIVATE_KEY_PATH: /run/keys/jwt_private.pem
+      FILE_SERVICE_URL: http://file-service:8080
+    expose: ["8080"]
+    volumes:
+      - auth_db:/data
+      - ./auth-service/keys/jwt_private.pem:/run/keys/jwt_private.pem:ro
+    restart: unless-stopped
+    networks: [backend]
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      traefik.http.routers.auth-company.rule: PathPrefix(`/api/v1/auth`) || PathPrefix(`/api/v1/company`)
+      traefik.http.routers.auth-company.entrypoints: web
+      traefik.http.services.auth-company.loadbalancer.server.port: "8080"
+      traefik.http.services.auth-company.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.auth-company.loadbalancer.healthcheck.interval: 5s
+
+  best-practices:
+    build:
+      context: ./best-practices
+    image: brightfield/best-practices:dev
+    environment:
+      DATABASE_PATH: /data/knowledge_db.sqlite3
+      JWT_PUBLIC_KEY_PATH: /run/keys/jwt_public.pem
+      POLLER_ENABLED: ${BP_POLLER_ENABLED:-true}
+    expose: ["8080"]
+    volumes:
+      - bp_db:/data
+      - ./auth-service/keys/jwt_public.pem:/run/keys/jwt_public.pem:ro
+    restart: unless-stopped
+    networks: [backend]
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      traefik.http.routers.best-practices.rule: PathPrefix(`/api/v1/guidelines`) || PathPrefix(`/api/v1/admin/guidelines`)
+      traefik.http.routers.best-practices.entrypoints: web
+      traefik.http.services.best-practices.loadbalancer.server.port: "8080"
+      traefik.http.services.best-practices.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.best-practices.loadbalancer.healthcheck.interval: 5s
+
+  # Fake public documentation pages polled by best-practices (its image's config/sources.json
+  # points to http://mock-sources:8000). Editing a page simulates a rule change.
+  mock-sources:
+    image: python:3.12-alpine
+    command: ["python", "-m", "http.server", "8000", "--directory", "/srv"]
+    expose: ["8000"]
+    volumes:
+      - ./best-practices/mock_sources:/srv:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [backend]
+
+  analysis-worker:
+    build:
+      context: ./Campaign_Analysis_Worker
+    image: brightfield/analysis-worker:dev
+    environment:
+      RABBITMQ_URL: amqp://analysis-worker:${BROKER_PASSWORD_ANALYSIS_WORKER:?run scripts/dev-setup.sh}@rabbitmq:5672/
+      FILE_SERVICE_URL: http://file-service:8080
+      LLM_SERVICE_URL: http://llm-api:8080
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      llm-api:
+        condition: service_healthy
+    networks: [backend]
+
+  # Stand-in for the LLM that the analysis worker calls over HTTP (no such service in the repo).
+  # Deterministic: it builds the summary from the brief text. See deploy/llm-api/server.py.
+  llm-api:
+    image: python:3.12-alpine
+    command: ["python", "/app/server.py"]
+    expose: ["8080"]
+    volumes:
+      - ./deploy/llm-api/server.py:/app/server.py:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [backend]
+
+  # Off by default (`--profile media` to start it): its File Service uploads are rejected
+  # until PR #33 is merged.
+  media-worker:
+    profiles: [media]
+    build:
+      context: ./MediaGeneration
+    image: brightfield/media-worker:dev
+    environment:
+      RABBITMQ_URL: amqp://media-worker:${BROKER_PASSWORD_MEDIA_WORKER:?run scripts/dev-setup.sh}@rabbitmq:5672/
+      RESULTS_EXCHANGE: campaign.results
+      RESULTS_EXCHANGE_TYPE: fanout
+      RESULTS_ROUTING_KEY: ""
+      FILE_SERVICE_URL: http://file-service:8080
+      FILE_SERVICE_BASE_URL: http://file-service:8080
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [backend]
+
+  # --- Broker credentials of the services defined in the snippets -------------------------
+  # Merged with their snippet: `environment` wins over their env file, so the local passwords
+  # of .env apply without editing the env files.
+  campaign-manager:
+    environment:
+      RABBITMQ_URL: amqp://campaign-manager:${BROKER_PASSWORD_CAMPAIGN_MANAGER:?run scripts/dev-setup.sh}@rabbitmq:5672/
+
+  generation-worker:
+    environment:
+      GW_AMQP_USER: generation-worker
+      GW_AMQP_PASSWORD: ${BROKER_PASSWORD_GENERATION_WORKER:?run scripts/dev-setup.sh}
+
+  web-frontend:
+    build:
+      # VITE_API_BASE_URL is read at build time from WebFrontEnd/.env (written by dev-setup.sh).
+      context: ./WebFrontEnd
+    image: brightfield/web-frontend:dev
+    expose: ["80"]
+    restart: unless-stopped
+    networks: [backend]
+    labels:
+      traefik.enable: "true"
+      # Everything that no API router takes (lowest priority).
+      traefik.http.routers.web-frontend.rule: PathPrefix(`/`)
+      traefik.http.routers.web-frontend.priority: "1"
+      traefik.http.routers.web-frontend.entrypoints: web
+      traefik.http.services.web-frontend.loadbalancer.server.port: "80"
+
+networks:
+  # Fixed names: the snippets refer to them in their traefik.docker.network label.
+  backend:
+    name: backend
+  # MinIO only, plus the services that the snippets attach to it. No access to the outside.
+  data:
+    name: data
+    internal: true
+
+volumes:
+  auth_db:
+  bp_db:
