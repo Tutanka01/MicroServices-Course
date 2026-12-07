@@ -138,17 +138,24 @@ function ConvertTo-Pem([string]$Label, [byte[]]$Der) {
     , $lines.ToArray()
 }
 
-function New-RsaKeyPairPem([int]$Bits) {
+function New-RsaKey([int]$Bits) {
     if ([System.Security.Cryptography.RSA].GetMethod('Create', [type[]]@([int]))) {
-        $rsa = [System.Security.Cryptography.RSA]::Create($Bits) # .NET Framework 4.7.2+, PowerShell 7
-    } else {
-        $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider($Bits)
+        return [System.Security.Cryptography.RSA]::Create($Bits) # .NET Framework 4.7.2+, PowerShell 7
     }
+    New-Object System.Security.Cryptography.RSACryptoServiceProvider($Bits)
+}
+
+function New-RsaKeyPairPem([int]$Bits) {
+    $rsa = New-RsaKey $Bits
     try {
-        $k = $rsa.ExportParameters($true)
+        ConvertTo-RsaPem $rsa
     } finally {
         $rsa.Dispose()
     }
+}
+
+function ConvertTo-RsaPem([System.Security.Cryptography.RSA]$Rsa) {
+    $k = $Rsa.ExportParameters($true)
     # AlgorithmIdentifier { rsaEncryption (1.2.840.113549.1.1.1), NULL }
     [byte[]]$rsaAlgorithm = 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00
     $zero = New-DerInteger ([byte[]]@(0))
@@ -318,10 +325,56 @@ function Initialize-FrontendEnv {
         Write-Step 'WebFrontEnd/.env already exists, keeping it'
         return
     }
-    $port = Get-EnvValue (Get-RepoPath '.env') 'BRIGHTFIELD_HTTP_PORT'
-    if ([string]::IsNullOrEmpty($port)) { $port = '8080' }
-    Write-TextFile $target @("VITE_API_BASE_URL=http://localhost:$port")
+    # Same origin as the web app: https://localhost, with the port only when it is not 443.
+    $port = Get-EnvValue (Get-RepoPath '.env') 'BRIGHTFIELD_HTTPS_PORT'
+    $url = 'https://localhost'
+    if (-not [string]::IsNullOrEmpty($port) -and $port -ne '443') { $url = "https://localhost:$port" }
+    Write-TextFile $target @("VITE_API_BASE_URL=$url")
     Write-Step 'wrote WebFrontEnd/.env'
+}
+
+function Initialize-GatewayCertificate {
+    # 6. HTTPS certificate of the gateway, like api-gateway/scripts/gen-dev-cert.sh: self-signed
+    #    for localhost and 127.0.0.1, valid 30 days. A new one only when it is missing or expires
+    #    within a day. Needs .NET Framework 4.7.2+ (Windows 10 1803+) or PowerShell 7.
+    $dir = Get-RepoPath 'api-gateway/certs'
+    $crt = Join-Path $dir 'tls.crt'
+    $key = Join-Path $dir 'tls.key'
+    if ((Test-Path -LiteralPath $crt) -and (Test-Path -LiteralPath $key)) {
+        $existing = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(, [IO.File]::ReadAllBytes($crt))
+        if ($existing.NotAfter -gt (Get-Date).AddDays(1)) {
+            Write-Step 'api-gateway/certs/ already has a valid certificate, keeping it'
+            return
+        }
+    }
+    $x509 = 'System.Security.Cryptography.X509Certificates'
+    $rsa = New-RsaKey 2048
+    try {
+        $request = New-Object "$x509.CertificateRequest"('CN=localhost', $rsa,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+            [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $names = New-Object "$x509.SubjectAlternativeNameBuilder"
+        $names.AddDnsName('localhost')
+        $names.AddIpAddress([System.Net.IPAddress]::Loopback)
+        $request.CertificateExtensions.Add($names.Build())
+        # The same extensions as the sh script: the tests and curl trust this certificate as its
+        # own CA, and Python 3.13+ refuses a CA certificate without keyUsage.
+        $request.CertificateExtensions.Add((New-Object "$x509.X509BasicConstraintsExtension"($true, $false, 0, $true)))
+        $usage = [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]'DigitalSignature, KeyEncipherment, KeyCertSign'
+        $request.CertificateExtensions.Add((New-Object "$x509.X509KeyUsageExtension"($usage, $true)))
+        $serverAuth = New-Object System.Security.Cryptography.OidCollection
+        [void]$serverAuth.Add((New-Object System.Security.Cryptography.Oid('1.3.6.1.5.5.7.3.1')))
+        $request.CertificateExtensions.Add((New-Object "$x509.X509EnhancedKeyUsageExtension"($serverAuth, $false)))
+        $request.CertificateExtensions.Add((New-Object "$x509.X509SubjectKeyIdentifierExtension"($request.PublicKey, $false)))
+        $now = [DateTimeOffset]::UtcNow
+        $certificate = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Write-TextFile $key (ConvertTo-RsaPem $rsa).Private
+        Write-TextFile $crt (ConvertTo-Pem 'CERTIFICATE' $certificate.RawData)
+    } finally {
+        $rsa.Dispose()
+    }
+    Write-Step 'wrote api-gateway/certs/tls.crt and tls.key'
 }
 
 try {
@@ -331,9 +384,10 @@ try {
     Initialize-JwtKeys
     Initialize-ServiceEnvs
     Initialize-FrontendEnv
+    Initialize-GatewayCertificate
     Test-Docker
     Write-Host ''
-    Write-Host 'Then: docker compose up -d --build' -ForegroundColor Green
+    Write-Host 'Then: docker compose up -d --build, and open https://localhost' -ForegroundColor Green
 } catch {
     Write-Host "dev-setup failed: $($_.Exception.Message)" -ForegroundColor Red
     exit 1

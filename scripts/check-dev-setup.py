@@ -27,6 +27,8 @@ FILES = [
     "CampaignManager/.env.campaign-manager",
     "campaign-generation-worker/.env.generation-worker",
     "WebFrontEnd/.env",
+    "api-gateway/certs/tls.crt",
+    "api-gateway/certs/tls.key",
 ]
 HEX = re.compile(r"[0-9a-f]+")
 
@@ -131,9 +133,31 @@ def check_keys() -> None:
         errors.append("jwt_public.pem: not the public key of jwt_private.pem")
 
 
+def check_gateway_certificate() -> None:
+    crt = str(ROOT / "api-gateway/certs/tls.crt")
+    key = str(ROOT / "api-gateway/certs/tls.key")
+
+    def openssl(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["openssl", *args], capture_output=True, text=True, check=False)
+
+    if openssl("x509", "-in", crt, "-noout", "-checkend", "86400").returncode != 0:
+        errors.append("api-gateway/certs/tls.crt: invalid, or expires within a day")
+        return
+    names = openssl("x509", "-in", crt, "-noout", "-ext", "subjectAltName").stdout
+    if "DNS:localhost" not in names or "IP Address:127.0.0.1" not in names:
+        errors.append("api-gateway/certs/tls.crt: not for localhost and 127.0.0.1")
+    usage = openssl("x509", "-in", crt, "-noout", "-ext", "keyUsage,basicConstraints").stdout
+    if "Certificate Sign" not in usage or "CA:TRUE" not in usage:
+        errors.append("api-gateway/certs/tls.crt: curl and the tests cannot trust it as its own CA")
+    certified = openssl("x509", "-in", crt, "-noout", "-pubkey").stdout
+    derived = openssl("pkey", "-in", key, "-pubout").stdout
+    if not derived or certified.replace("\r", "") != derived.replace("\r", ""):
+        errors.append("api-gateway/certs/tls.key: not the key of tls.crt")
+
+
 def check_frontend(env: dict[str, str]) -> None:
-    port = env.get("BRIGHTFIELD_HTTP_PORT") or "8080"
-    expected = f"http://localhost:{port}"
+    port = env.get("BRIGHTFIELD_HTTPS_PORT") or "443"
+    expected = "https://localhost" if port == "443" else f"https://localhost:{port}"
     if read_env(ROOT / "WebFrontEnd/.env").get("VITE_API_BASE_URL") != expected:
         errors.append(f"WebFrontEnd/.env: VITE_API_BASE_URL is not {expected}")
 
@@ -144,6 +168,7 @@ def main() -> int:
         check_root_env(env)
         check_broker(env)
         check_keys()
+        check_gateway_certificate()
         check_frontend(env)
     for error in errors:
         print(f"FAIL: {error}", file=sys.stderr)

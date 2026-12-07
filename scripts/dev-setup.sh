@@ -5,7 +5,8 @@
 #   sh scripts/dev-setup.sh
 #
 # On Windows: scripts\dev-setup.cmd (scripts/dev-setup.ps1 writes the same files; keep them in step).
-# Needs openssl and jq. Run it again at any time: it only creates what is missing.
+# Needs openssl and jq. Run it again at any time: it only creates what is missing (and a new
+# gateway certificate when the old one expires).
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -93,14 +94,32 @@ else
 	echo "wrote $gw_env"
 fi
 
-# 5. Frontend: the API base URL is read when the image is built.
+# 5. Frontend: the API base URL is read when the image is built. Same origin as the web app:
+#    https://localhost, with the port only when it is not 443.
 if [ -e WebFrontEnd/.env ]; then
 	echo "WebFrontEnd/.env already exists, keeping it"
 else
-	port=$(sed -n 's/^BRIGHTFIELD_HTTP_PORT=//p' .env | tail -n 1)
-	umask 022
-	echo "VITE_API_BASE_URL=http://localhost:${port:-8080}" >WebFrontEnd/.env
+	port=$(sed -n 's/^BRIGHTFIELD_HTTPS_PORT=//p' .env | tail -n 1)
+	case ${port:-443} in
+	443) url=https://localhost ;;
+	*) url=https://localhost:$port ;;
+	esac
+	(
+		umask 022
+		echo "VITE_API_BASE_URL=$url" >WebFrontEnd/.env
+	)
 	echo "wrote WebFrontEnd/.env"
 fi
 
-printf "\nThen: docker compose up -d --build\n"
+# 6. HTTPS certificate of the gateway: self-signed for localhost, valid 30 days, in
+#    api-gateway/certs/. A new one only when it is missing or expires within a day.
+crt=api-gateway/certs/tls.crt
+if [ -e "$crt" ] && [ -e api-gateway/certs/tls.key ] &&
+	openssl x509 -checkend 86400 -noout -in "$crt" >/dev/null 2>&1; then
+	echo "api-gateway/certs/ already has a valid certificate, keeping it"
+else
+	sh api-gateway/scripts/gen-dev-cert.sh >/dev/null
+	echo "wrote api-gateway/certs/tls.crt and tls.key"
+fi
+
+printf "\nThen: docker compose up -d --build, and open https://localhost\n"
