@@ -86,6 +86,9 @@ class BrandProfileResponse(BaseModel):
     mission: str
     vision: str
     background: str
+    website: str
+    audience: str
+    tone: str
     updatedAt: str
 
 
@@ -93,6 +96,9 @@ class BrandProfileResponse(BaseModel):
 
 Colour = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^#[0-9A-Fa-f]{6}$")]
 LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+# Empty, or an http(s) address without spaces
+Website = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300, pattern=r"^(https?://[^\s/]+\S*)?$")]
 # Format of the File Service ids: "file_" + 26 characters (a-z, 2-7)
 FileId = Annotated[str, StringConstraints(pattern=r"^file_[a-z2-7]{26}$")]
 
@@ -106,6 +112,9 @@ class BrandProfileUpdate(BaseModel):
     mission: LongText = ""
     vision: LongText = ""
     background: LongText = ""
+    website: Website = ""
+    audience: LongText = ""
+    tone: ShortText = ""
 
 
 

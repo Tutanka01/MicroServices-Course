@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS brand_profile_versions (
     mission        TEXT    NOT NULL DEFAULT '',
     vision         TEXT    NOT NULL DEFAULT '',
     background     TEXT    NOT NULL DEFAULT '',
+    website        TEXT    NOT NULL DEFAULT '',
+    audience       TEXT    NOT NULL DEFAULT '',
+    tone           TEXT    NOT NULL DEFAULT '',
     updated_by     TEXT    NOT NULL,
     created_at     TEXT    NOT NULL,
     is_current     INTEGER NOT NULL DEFAULT 0,
@@ -51,6 +54,10 @@ CREATE TABLE IF NOT EXISTS brand_profile_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS one_current_profile_per_company
     ON brand_profile_versions (company_id) WHERE is_current = 1;
 """
+
+# Columns added after the first release. A database created before keeps its data:
+# init_db adds the missing columns, and old versions get an empty text.
+ADDED_PROFILE_COLUMNS = ("website", "audience", "tone")
 
 
 def now_utc() -> str:
@@ -77,6 +84,12 @@ def init_db(database_path: str) -> None:
     connection = connect(database_path)
     try:
         connection.executescript(SCHEMA)
+        existing = {row["name"] for row in connection.execute("PRAGMA table_info(brand_profile_versions)")}
+        for column in ADDED_PROFILE_COLUMNS:
+            if column not in existing:
+                connection.execute(
+                    f"ALTER TABLE brand_profile_versions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                )
         with connection:
             connection.execute(
                 "INSERT OR IGNORE INTO companies (id, name, created_at) VALUES (?, ?, ?)",
@@ -144,7 +157,7 @@ def get_current_profile(database_path: str, company_id: str) -> dict | None:
     connection = connect(database_path)
     try:
         row = connection.execute(
-            "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+            "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, website, audience, tone, "
             "created_at FROM brand_profile_versions WHERE company_id = ? AND is_current = 1",
             (company_id,),
         ).fetchone()
@@ -175,8 +188,8 @@ def create_profile_version(database_path: str, company_id: str, profile: dict, u
             number = last_number + 1
             connection.execute(
                 "INSERT INTO brand_profile_versions (company_id, version, version_number, name, logo_file_id, "
-                "colours, mission, vision, background, updated_by, created_at, is_current) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                "colours, mission, vision, background, website, audience, tone, updated_by, created_at, is_current) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 (
                     company_id,
                     f"brand_v{number}",
@@ -187,6 +200,9 @@ def create_profile_version(database_path: str, company_id: str, profile: dict, u
                     profile["mission"],
                     profile["vision"],
                     profile["background"],
+                    profile["website"],
+                    profile["audience"],
+                    profile["tone"],
                     updated_by,
                     now_utc(),
                 ),
@@ -201,7 +217,7 @@ def create_profile_version(database_path: str, company_id: str, profile: dict, u
 def get_profile_version(database_path: str, company_id: str, version: str | None) -> dict | None:
     """Return one brand profile version of a company (the current one when version is None), or None."""
     query = (
-        "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, "
+        "SELECT company_id, version, name, logo_file_id, colours, mission, vision, background, website, audience, tone, "
         "created_at, is_current FROM brand_profile_versions WHERE company_id = ? AND "
     )
     connection = connect(database_path)
