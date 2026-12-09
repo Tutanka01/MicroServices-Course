@@ -62,6 +62,14 @@ case $redirect in
 esac
 echo "ok  GET $G_HTTP/ -> HTTPS"
 
+# A client-side route of the web app gets its HTML shell (nginx falls back to index.html), but
+# an /api/ path that no service claims stays a 404, never the app.
+call GET /campaigns/e2e-deep-link 200
+grep -q '<div id="root">' "$work/body" || fail "GET /campaigns/e2e-deep-link: not the web app"
+echo "ok  GET /campaigns/e2e-deep-link -> web app"
+call GET /api/v1/e2e-unknown 404
+echo "ok  GET /api/v1/e2e-unknown -> 404"
+
 # 2. Account (auth-company).
 step "register and login"
 email="e2e-$(date +%s)-$$@example.test"

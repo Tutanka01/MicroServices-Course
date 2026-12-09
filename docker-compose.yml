@@ -205,7 +205,10 @@ services:
     expose: ["80"]
     restart: unless-stopped
     networks: [backend]
+    # The image HEALTHCHECK probes /healthz (every 5 s): Traefik routes to the container only
+    # once it is healthy, and autoheal restarts it if nginx stops answering.
     labels:
+      autoheal: "true"
       traefik.enable: "true"
       # Everything that no API router takes (lowest priority). An unknown /api/ path is a 404,
       # not the web app.

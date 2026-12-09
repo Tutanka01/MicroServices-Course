@@ -8,7 +8,7 @@ file-service, generation-worker and campaign-manager keep their own snippet in t
 ## First run
 
 ```sh
-sh scripts/dev-setup.sh        # .env, broker passwords, JWT and TLS keys, env files (never overwrites)
+sh scripts/dev-setup.sh        # .env, broker passwords, JWT and TLS keys, env files (keeps existing ones)
 docker compose up -d --build
 docker compose ps              # every service healthy after ~30 s
 ```
@@ -26,16 +26,18 @@ metrics and `X-Correlation-ID` (see [api-gateway/README.md](../api-gateway/READM
 
 - It serves `https://localhost` on port 443 (`BRIGHTFIELD_HTTPS_PORT`). Port 8080
   (`BRIGHTFIELD_HTTP_PORT`) only redirects to `https://localhost/`.
-- If port 443 is taken on your machine, set `BRIGHTFIELD_HTTPS_PORT=8443` in `.env` and
-  `VITE_API_BASE_URL=https://localhost:8443` in `WebFrontEnd/.env`, then open
-  <https://localhost:8443> directly: the redirect from port 8080 still points to port 443.
+- If port 443 is taken on your machine, set `BRIGHTFIELD_HTTPS_PORT=8443` in `.env`, run the
+  setup script again (it writes `VITE_API_BASE_URL=https://localhost:8443` in
+  `WebFrontEnd/.env`), rebuild, then open <https://localhost:8443> directly: the redirect from
+  port 8080 still points to port 443.
 - The certificate is self-signed for `localhost` and `127.0.0.1`, valid 30 days, in
   `api-gateway/certs/` (git-ignored). The setup script writes it, and writes a new one when it
   expires within a day. The browser warns about it once; `curl` needs
   `--cacert api-gateway/certs/tls.crt`.
 - **Checkouts set up before HTTPS:** `WebFrontEnd/.env` still says `http://localhost:8080`, and
-  the browser blocks those calls (mixed content). Delete `WebFrontEnd/.env`, run the setup
-  script again, then `docker compose up -d --build`.
+  the browser blocks those calls (mixed content). Run the setup script again: it replaces a
+  `VITE_API_BASE_URL` that is neither empty nor the gateway's HTTPS URL, and adds the settings
+  missing from an older `.env`. Then `docker compose up -d --build`.
 - Metrics (`:8082/metrics`) stay on the `backend` network, for Prometheus only.
 
 Check the whole flow with `sh scripts/e2e.sh`: it registers a new account and runs one campaign,

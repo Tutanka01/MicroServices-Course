@@ -63,7 +63,9 @@ The Vite server proxies `/api` to `VITE_DEV_API_TARGET` (default `VITE_API_BASE_
 
 `VITE_API_BASE_URL` (in `.env`, read at build time): base URL of the gateway. Empty means the same
 origin as the app, which is what the gateway setup uses. `scripts/dev-setup.sh` writes
-`https://localhost` (or `https://localhost:<port>`).
+`https://localhost` (or `https://localhost:<port>`), and replaces any other non-empty value
+left by an older setup (such as `http://localhost:8080`). The value is baked into the build:
+rebuild the image after a change (`docker compose up -d --build web-frontend`).
 
 ## Checks
 
