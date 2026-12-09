@@ -33,7 +33,13 @@ def test_create_campaign_returns_201(app: FastAPI) -> None:
     assert response.status_code == 201
     data = response.json()
     assert data.pop("campaignId").startswith("cmp_")
-    assert data == {"name": "Spring launch", "channels": ["LINKEDIN", "WEB"], "status": "CREATED"}
+    assert data.pop("createdAt")
+    assert data == {
+        "name": "Spring launch",
+        "channels": ["LINKEDIN", "WEB"],
+        "status": "CREATED",
+        "latestJob": None,
+    }
 
 
 @pytest.mark.parametrize(

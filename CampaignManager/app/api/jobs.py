@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,7 @@ from app.api.responses import errors
 from app.core.metrics import IDEMPOTENT_REPLAYS, JOBS_CREATED
 from app.core.security import CurrentUser, require_role
 from app.db.database import get_session
-from app.db.models import Task
+from app.db.models import Job, Task
 from app.domain.enums import TaskStatus
 from app.services import campaign_service, generation_service, idempotency, retry_service
 
@@ -26,6 +26,15 @@ class TaskError(BaseModel):
     message: str | None
 
 
+class TaskOutput(BaseModel):
+    """A file of a succeeded task. Download it with GET /api/v1/files/{fileId}/download."""
+
+    fileId: str
+    kind: str
+    contentType: str
+    sizeBytes: int
+
+
 class TaskOut(BaseModel):
     taskId: str
     taskType: str
@@ -35,6 +44,7 @@ class TaskOut(BaseModel):
     attempt: int
     run: int
     error: TaskError | None
+    outputs: list[TaskOutput] = []
 
 
 class Progress(BaseModel):
@@ -42,6 +52,53 @@ class Progress(BaseModel):
     succeeded: int
     failed: int
     pending: int
+
+
+def progress_of(statuses: list[str]) -> Progress:
+    """Progress of a job from the statuses of its asset tasks (packaging excluded)."""
+    succeeded = statuses.count(TaskStatus.SUCCEEDED)
+    failed = statuses.count(TaskStatus.FAILED)
+    return Progress(
+        total=len(statuses),
+        succeeded=succeeded,
+        failed=failed,
+        pending=len(statuses) - succeeded - failed,
+    )
+
+
+def progress_from_counts(counts: dict[str, int]) -> Progress:
+    succeeded = counts.get(TaskStatus.SUCCEEDED, 0)
+    failed = counts.get(TaskStatus.FAILED, 0)
+    total = sum(counts.values())
+    return Progress(
+        total=total, succeeded=succeeded, failed=failed, pending=total - succeeded - failed
+    )
+
+
+class JobSummary(BaseModel):
+    """A job without its tasks, for lists."""
+
+    jobId: str
+    status: str
+    includeMedia: bool
+    progress: Progress
+    createdAt: datetime
+    finishedAt: datetime | None
+
+
+class JobList(BaseModel):
+    items: list[JobSummary]
+
+
+def job_summary(job: Job, progress: Progress) -> JobSummary:
+    return JobSummary(
+        jobId=job.id,
+        status=job.status,
+        includeMedia=job.include_media,
+        progress=progress,
+        createdAt=job.created_at,
+        finishedAt=job.finished_at,
+    )
 
 
 class JobOut(BaseModel):
@@ -172,6 +229,13 @@ def _task_out(task: Task) -> TaskOut:
     error = None
     if task.error_code or task.error_message:
         error = TaskError(code=task.error_code, message=task.error_message)
+    outputs = []
+    if task.status == TaskStatus.SUCCEEDED:
+        for item in task.output_files or []:
+            try:
+                outputs.append(TaskOutput.model_validate(item))
+            except ValidationError:  # stored by an older version: skip it, keep the status
+                continue
     return TaskOut(
         taskId=task.id,
         taskType=task.task_type,
@@ -181,7 +245,28 @@ def _task_out(task: Task) -> TaskOut:
         attempt=task.attempt,
         run=task.run,
         error=error,
+        outputs=outputs,
     )
+
+
+@router.get(
+    "/{campaign_id}/jobs",
+    summary="List the jobs of a campaign",
+    responses=errors(404),
+)
+async def list_jobs(
+    campaign_id: str,
+    user: Annotated[CurrentUser, Depends(MARKETING_USER)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> JobList:
+    """The latest 50 jobs of the campaign, newest first, without their tasks. Get one with
+    GET /jobs/{jobId}."""
+    await campaign_service.get_campaign_for_company(session, campaign_id, user.company_id)
+    jobs = await generation_service.list_jobs(session, campaign_id, user.company_id)
+    counts = await generation_service.asset_status_counts(
+        session, [job.id for job in jobs], user.company_id
+    )
+    return JobList(items=[job_summary(job, progress_from_counts(counts[job.id])) for job in jobs])
 
 
 @router.get(
@@ -198,19 +283,12 @@ async def get_job(
     # Local reads only, no call to other services (P1: p95 < 500 ms).
     job, tasks = await generation_service.get_job(session, campaign_id, job_id, user.company_id)
     statuses = [t.status for t in tasks if generation_service.is_asset(t)]
-    succeeded = statuses.count(TaskStatus.SUCCEEDED)
-    failed = statuses.count(TaskStatus.FAILED)
     return JobOut(
         jobId=job.id,
         campaignId=job.campaign_id,
         status=job.status,
         includeMedia=job.include_media,
-        progress=Progress(
-            total=len(statuses),
-            succeeded=succeeded,
-            failed=failed,
-            pending=len(statuses) - succeeded - failed,
-        ),
+        progress=progress_of(statuses),
         tasks=[_task_out(t) for t in tasks],
         createdAt=job.created_at,
         startedAt=job.started_at,

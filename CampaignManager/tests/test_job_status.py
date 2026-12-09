@@ -145,3 +145,55 @@ def test_platform_admin_cannot_read_jobs(app: FastAPI) -> None:
         )
 
     assert response.status_code == 403
+
+
+def test_succeeded_task_lists_its_output_files(app: FastAPI) -> None:
+    output = {
+        "fileId": "file_abcdefghijklmnopqrstuvwxyz",
+        "kind": "asset",
+        "contentType": "text/markdown",
+        "sizeBytes": 42,
+    }
+    with TestClient(app) as client:
+        campaign_id, job_id = _job(app, client, ["WEB"], media=False)
+        tasks = [r[0] for r in _sql(app, "SELECT id FROM tasks ORDER BY rowid")]
+        _sql(
+            app,
+            "UPDATE tasks SET status = 'SUCCEEDED', output_files = ? WHERE id = ?",
+            (json.dumps([output, {"broken": True}]), tasks[0]),
+        )
+        body = client.get(f"/api/v1/campaigns/{campaign_id}/jobs/{job_id}", headers=_auth()).json()
+
+    assert body["tasks"][0]["outputs"] == [output]  # an invalid stored item is skipped
+    assert body["tasks"][1]["outputs"] == []
+
+
+def test_list_jobs_newest_first_with_progress(app: FastAPI) -> None:
+    with TestClient(app) as client:
+        campaign_id, first_job = _job(app, client, ["WEB"], media=False)
+        second_job = client.post(
+            f"/api/v1/campaigns/{campaign_id}/generate",
+            json={"includeMedia": True},
+            headers={**_auth(), "Idempotency-Key": "second"},
+        ).json()["jobId"]
+        _sql(app, "UPDATE jobs SET created_at = '2026-12-03 09:00:00.000000' WHERE id = ?",
+             (first_job,))  # fmt: skip
+        _sql(app, "UPDATE tasks SET status = 'FAILED' WHERE job_id = ?", (first_job,))
+        listed = client.get(f"/api/v1/campaigns/{campaign_id}/jobs", headers=_auth())
+        campaign = client.get(f"/api/v1/campaigns/{campaign_id}", headers=_auth()).json()
+        page = client.get("/api/v1/campaigns", headers=_auth()).json()
+        hidden = client.get(
+            f"/api/v1/campaigns/{campaign_id}/jobs", headers=_auth(companyId=OTHER_COMPANY)
+        )
+
+    assert listed.status_code == 200
+    items = listed.json()["items"]
+    assert [i["jobId"] for i in items] == [second_job, first_job]
+    assert items[0]["includeMedia"] is True
+    assert items[0]["progress"] == {"total": 3, "succeeded": 0, "failed": 0, "pending": 3}
+    assert items[1]["progress"] == {"total": 2, "succeeded": 0, "failed": 2, "pending": 0}
+    assert "tasks" not in items[0]
+    assert campaign["latestJob"]["jobId"] == second_job
+    assert campaign["latestJob"]["status"] == "QUEUED"
+    assert page["items"][0]["latestJob"] == campaign["latestJob"]
+    assert hidden.status_code == 404

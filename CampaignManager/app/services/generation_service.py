@@ -128,6 +128,68 @@ def is_asset(task: Task) -> bool:
     return task.task_type != TaskType.PACKAGING
 
 
+MAX_LISTED_JOBS = 50
+
+
+async def list_jobs(session: AsyncSession, campaign_id: str, company_id: str) -> list[Job]:
+    """The latest jobs of a campaign, newest first (the caller checked the campaign)."""
+    rows = await session.scalars(
+        select(Job)
+        .where(Job.campaign_id == campaign_id, Job.company_id == company_id)
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(MAX_LISTED_JOBS)
+    )
+    return list(rows)
+
+
+async def latest_jobs(
+    session: AsyncSession, campaign_ids: list[str], company_id: str
+) -> dict[str, Job]:
+    """The newest job of each campaign that has one, in one query."""
+    if not campaign_ids:
+        return {}
+    newest = (
+        select(Job.campaign_id, func.max(Job.created_at).label("created_at"))
+        .where(Job.company_id == company_id, Job.campaign_id.in_(campaign_ids))
+        .group_by(Job.campaign_id)
+        .subquery()
+    )
+    rows = await session.scalars(
+        select(Job)
+        .join(
+            newest,
+            (Job.campaign_id == newest.c.campaign_id) & (Job.created_at == newest.c.created_at),
+        )
+        .where(Job.company_id == company_id)
+        .order_by(Job.id.desc())
+    )
+    latest: dict[str, Job] = {}
+    for job in rows:  # same created_at twice: keep one, always the same
+        latest.setdefault(job.campaign_id, job)
+    return latest
+
+
+async def asset_status_counts(
+    session: AsyncSession, job_ids: list[str], company_id: str
+) -> dict[str, dict[str, int]]:
+    """job id -> {task status: number of asset tasks}, packaging excluded."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        select(Task.job_id, Task.status, func.count())
+        .where(
+            Task.company_id == company_id,
+            Task.job_id.in_(job_ids),
+            Task.task_type != TaskType.PACKAGING.value,
+        )
+        .group_by(Task.job_id, Task.status)
+    )
+    counts: dict[str, dict[str, int]] = {job_id: {} for job_id in job_ids}
+    for job_id, status, count in rows:
+        counts[job_id][status] = count
+    return counts
+
+
 FINISHED_WITH_PACKAGE = (JobStatus.SUCCEEDED.value, JobStatus.PARTIALLY_SUCCEEDED.value)
 
 

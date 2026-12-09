@@ -18,12 +18,13 @@ Every route under `/api/v1` needs a `Bearer` token from the Auth service with th
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/api/v1/campaigns` | Create a campaign with its channels |
-| `GET` | `/api/v1/campaigns` | List the campaigns of the company (`page`, `pageSize`) |
-| `GET` | `/api/v1/campaigns/{id}` | Get a campaign |
+| `GET` | `/api/v1/campaigns` | List the campaigns of the company (`page`, `pageSize`), each with its `latestJob` |
+| `GET` | `/api/v1/campaigns/{id}` | Get a campaign and its `latestJob` |
 | `POST` | `/api/v1/campaigns/{id}/brief` | Upload the brief (multipart field `file`, up to 20 MB, 60 per hour) |
 | `GET` | `/api/v1/campaigns/{id}/analysis` | Analysis of the latest brief |
 | `POST` | `/api/v1/campaigns/{id}/generate` | Start a generation job (`Idempotency-Key` header required) |
-| `GET` | `/api/v1/campaigns/{id}/jobs/{jobId}` | Job status and its tasks |
+| `GET` | `/api/v1/campaigns/{id}/jobs` | The latest 50 jobs of the campaign, newest first, without tasks |
+| `GET` | `/api/v1/campaigns/{id}/jobs/{jobId}` | Job status and its tasks; a succeeded task lists its `outputs` (download them with `GET /api/v1/files/{fileId}/download`) |
 | `POST` | `/api/v1/campaigns/{id}/retry` | Retry the failed assets of a finished job |
 | `GET` | `/api/v1/campaigns/{id}/package` | Download link of the package, valid 15 minutes |
 

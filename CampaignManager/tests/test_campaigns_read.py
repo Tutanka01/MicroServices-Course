@@ -51,11 +51,14 @@ def test_owner_gets_the_campaign(app: FastAPI) -> None:
         response = client.get(f"{URL}/{campaign_id}", headers=_auth())
 
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert body.pop("createdAt")
+    assert body == {
         "campaignId": campaign_id,
         "name": "Mine",
         "channels": ["WEB"],
         "status": "CREATED",
+        "latestJob": None,
     }
 
 
