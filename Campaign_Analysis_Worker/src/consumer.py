@@ -2,18 +2,18 @@
 AMQP consumer for the Campaign Analysis Worker.
 
 Implements:
-- Agreement CM-D1: Passive declarations and retry routing via `campaign.retry`.
-- Agreement D3: Echo the incoming `run` field in all outgoing messages when provided.
+- Agreement CM-D1: Passive declarations, publishing results to the `campaign.results`
+  fanout exchange, and scheduling retries via the `campaign.retry` headers exchange.
+- Agreement D3: Echo the incoming `run` field in all outgoing messages.
 - Agreement D5: Immediately publish `campaign.task.started` with the current `attempt`
-  before starting LLM/file processing.
-- Agreement D6: Include `taskType: "BRIEF_ANALYSIS"` in result events.
+  before starting File Service / LLM processing.
+- Agreement D6: Read-only File Service access (`GET /internal/v1/files/{id}/content`);
+  no analysis artifact is stored back in the File Service.
 """
 
 from __future__ import annotations
 
 import json
-import uuid
-from datetime import datetime, timezone
 from typing import Any
 
 import aio_pika
@@ -24,18 +24,24 @@ from aio_pika.abc import (
     AbstractQueue,
     AbstractRobustConnection,
 )
+import httpx
+import pybreaker
 import structlog
 
-from src.file_service_client import FileServiceClient
+from src.file_service_client import FileServiceClient, NonRetryableTaskError
 from src.llm_client import LLMClient
 from src.queue_config import (
     ANALYSIS_QUEUE,
-    RESULTS_QUEUE,
+    RESULTS_EXCHANGE,
     RETRY_EXCHANGE,
     RETRY_HEADER_NAME,
     get_retry_delay_for_attempt,
 )
-from src.result_builder import build_task_succeeded_event
+from src.result_builder import (
+    build_task_failed_event,
+    build_task_started_event,
+    build_task_succeeded_event,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -58,9 +64,10 @@ class AnalysisConsumer:
         self._channel: AbstractChannel | None = None
         self._queue: AbstractQueue | None = None
         self._retry_exchange: AbstractExchange | None = None
+        self._results_exchange: AbstractExchange | None = None
 
     async def connect(self) -> None:
-        """Establish a robust AMQP connection and passively verify queue and retry exchange."""
+        """Establish a robust AMQP connection and passively verify queue and exchanges."""
         logger.info("rabbitmq_connecting", queue=ANALYSIS_QUEUE)
         self._connection = await aio_pika.connect_robust(self.rabbitmq_url)
         self._channel = await self._connection.channel()
@@ -74,10 +81,16 @@ class AnalysisConsumer:
             aio_pika.ExchangeType.HEADERS,
             passive=True,
         )
+        self._results_exchange = await self._channel.declare_exchange(
+            RESULTS_EXCHANGE,
+            aio_pika.ExchangeType.FANOUT,
+            passive=True,
+        )
         logger.info(
             "rabbitmq_connected",
             queue=ANALYSIS_QUEUE,
             retry_exchange=RETRY_EXCHANGE,
+            results_exchange=RESULTS_EXCHANGE,
         )
 
     async def start(self) -> None:
@@ -99,24 +112,11 @@ class AnalysisConsumer:
         self,
         payload: dict[str, Any],
         attempt: int,
-        run_id: str | None,
-    ) -> None:
+        run_id: int | None,
+    ) -> dict[str, Any]:
         """Publish a `campaign.task.started` event to `campaign.results` (Agreement D5)."""
-        event: dict[str, Any] = {
-            "messageId": f"msg_{uuid.uuid4().hex}",
-            "messageType": "campaign.task.started",
-            "jobId": payload.get("jobId"),
-            "taskId": payload.get("taskId"),
-            "taskType": "BRIEF_ANALYSIS",
-            "status": "STARTED",
-            "attempt": attempt,
-            "correlationId": payload.get("correlationId"),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-
-        # Agreement D3: echo `run` when supplied by Campaign Manager
-        if run_id is not None:
-            event["run"] = run_id
+        run = int(run_id) if run_id is not None else 1
+        event = build_task_started_event(payload=payload, run=run, attempt=attempt)
 
         await self._publish_to_results(event=event, correlation_id=payload.get("correlationId"))
 
@@ -125,24 +125,23 @@ class AnalysisConsumer:
             job_id=event["jobId"],
             task_id=event["taskId"],
             attempt=attempt,
-            run=run_id,
-            target_queue=RESULTS_QUEUE,
+            run=run,
+            target_exchange=RESULTS_EXCHANGE,
         )
+        return event
 
     async def publish_task_succeeded(
         self,
         payload: dict[str, Any],
         attempt: int,
-        run_id: str | None,
-        analysis_file_id: str,
+        run_id: int | None,
         analysis_result: dict[str, Any],
     ) -> dict[str, Any]:
-        """Publish `campaign.task.succeeded` with `analysisFileId` and compact `summary`."""
+        """Publish `campaign.task.succeeded` with structured `output.summary`."""
         event = build_task_succeeded_event(
             payload=payload,
             attempt=attempt,
             run_id=run_id,
-            analysis_file_id=analysis_file_id,
             analysis_result=analysis_result,
         )
 
@@ -153,9 +152,8 @@ class AnalysisConsumer:
             job_id=event["jobId"],
             task_id=event["taskId"],
             attempt=attempt,
-            run=run_id,
-            analysis_file_id=analysis_file_id,
-            target_queue=RESULTS_QUEUE,
+            run=event["run"],
+            target_exchange=RESULTS_EXCHANGE,
         )
         return event
 
@@ -163,25 +161,23 @@ class AnalysisConsumer:
         self,
         payload: dict[str, Any],
         attempt: int,
-        run_id: str | None,
+        run_id: int | None,
+        error_code: str,
         error_message: str,
-    ) -> None:
-        """Publish a terminal `campaign.task.failed` event when retries are exhausted."""
-        event: dict[str, Any] = {
-            "messageId": f"msg_{uuid.uuid4().hex}",
-            "messageType": "campaign.task.failed",
-            "jobId": payload.get("jobId"),
-            "taskId": payload.get("taskId"),
-            "taskType": "BRIEF_ANALYSIS",
-            "status": "FAILED",
-            "attempt": attempt,
-            "correlationId": payload.get("correlationId"),
-            "error": error_message,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-
-        if run_id is not None:
-            event["run"] = run_id
+        retryable: bool,
+        retries_exhausted: bool,
+    ) -> dict[str, Any]:
+        """Publish a terminal `campaign.task.failed` event to `campaign.results`."""
+        run = int(run_id) if run_id is not None else 1
+        event = build_task_failed_event(
+            payload=payload,
+            run=run,
+            attempt=attempt,
+            error_code=error_code,
+            error_message=error_message,
+            retryable=retryable,
+            retries_exhausted=retries_exhausted,
+        )
 
         await self._publish_to_results(event=event, correlation_id=payload.get("correlationId"))
 
@@ -190,18 +186,18 @@ class AnalysisConsumer:
             job_id=event["jobId"],
             task_id=event["taskId"],
             attempt=attempt,
-            run=run_id,
-            target_queue=RESULTS_QUEUE,
+            run=run,
+            error_code=error_code,
+            target_exchange=RESULTS_EXCHANGE,
         )
+        return event
 
     async def _publish_to_results(
         self,
         event: dict[str, Any],
         correlation_id: str | None,
     ) -> None:
-        """Publish a persistent JSON event directly to `campaign.results`."""
-        assert self._channel is not None
-
+        """Publish a persistent JSON event to the `campaign.results` fanout exchange."""
         amqp_message = aio_pika.Message(
             body=json.dumps(event).encode("utf-8"),
             content_type="application/json",
@@ -210,9 +206,18 @@ class AnalysisConsumer:
             message_id=event["messageId"],
         )
 
+        if self._results_exchange is not None:
+            await self._results_exchange.publish(
+                amqp_message,
+                routing_key="",
+                mandatory=True,
+            )
+            return
+
+        assert self._channel is not None
         await self._channel.default_exchange.publish(
             amqp_message,
-            routing_key=RESULTS_QUEUE,
+            routing_key=RESULTS_EXCHANGE,
             mandatory=True,
         )
 
@@ -222,12 +227,11 @@ class AnalysisConsumer:
             payload: dict[str, Any] = json.loads(message.body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             logger.error("invalid_json_message", error=str(exc))
-            # Reject without requeue so RabbitMQ routes malformed payloads to DLQ
             await message.reject(requeue=False)
             return
 
         attempt = self._extract_attempt(payload, message)
-        run_id = payload.get("run")
+        run_id = self._extract_run(payload)
 
         log = logger.bind(
             job_id=payload.get("jobId"),
@@ -242,25 +246,40 @@ class AnalysisConsumer:
             # Agreement D5: announce work start immediately before heavy processing
             await self.publish_task_started(payload=payload, attempt=attempt, run_id=run_id)
 
-            # Call the simulated LLM API through the circuit breaker
+            company_id = payload.get("companyId")
+            task_input = payload.get("input")
+            brief_file_id = task_input.get("briefFileId") if isinstance(task_input, dict) else None
+
+            if not isinstance(company_id, str) or not company_id.strip():
+                raise NonRetryableTaskError(
+                    code="INVALID_MESSAGE",
+                    message="Task message is missing required companyId.",
+                )
+            if not isinstance(brief_file_id, str) or not brief_file_id.strip():
+                raise NonRetryableTaskError(
+                    code="INVALID_MESSAGE",
+                    message="Task message is missing required input.briefFileId.",
+                )
+
+            # Decision D6: read-only fetch of the brief from File Service
+            brief_content = await self._file_service_client.fetch_brief_content(
+                brief_file_id=brief_file_id,
+                company_id=company_id,
+                job_id=payload.get("jobId"),
+                task_id=payload.get("taskId"),
+            )
+
+            # Call the LLM API through the circuit breaker
             analysis_result = await self._process_brief(
                 payload=payload,
-                attempt=attempt,
-                run_id=run_id,
+                brief_content=brief_content,
             )
 
-            # Persist the full analysis JSON in the File Service
-            analysis_file_id = await self._file_service_client.store_analysis(
-                payload=payload,
-                analysis_result=analysis_result,
-            )
-
-            # Publish final `campaign.task.succeeded` event with `analysisFileId` and compact summary
+            # Publish `campaign.task.succeeded` with structured `output.summary`
             await self.publish_task_succeeded(
                 payload=payload,
                 attempt=attempt,
                 run_id=run_id,
-                analysis_file_id=analysis_file_id,
                 analysis_result=analysis_result,
             )
 
@@ -279,22 +298,42 @@ class AnalysisConsumer:
     async def _process_brief(
         self,
         payload: dict[str, Any],
-        attempt: int,
-        run_id: str | None,
+        brief_content: dict[str, Any],
     ) -> dict[str, Any]:
         """Analyze the campaign brief via the LLM client."""
-        return await self._llm_client.analyze_brief(payload)
+        return await self._llm_client.analyze_brief(payload, brief_content=brief_content)
+
+    @staticmethod
+    def _classify_error(error: Exception) -> tuple[str, str, bool]:
+        """Map an exception to `(error_code, user_safe_message, is_retryable)`."""
+        if isinstance(error, NonRetryableTaskError):
+            return error.code, error.message, False
+        if isinstance(error, pybreaker.CircuitBreakerError):
+            return "CIRCUIT_OPEN", "Analysis provider circuit breaker is open.", True
+        if isinstance(error, httpx.TimeoutException):
+            return "AI_PROVIDER_TIMEOUT", "Upstream service timed out while analyzing brief.", True
+        if isinstance(error, httpx.HTTPStatusError):
+            status = error.response.status_code
+            if status == 429:
+                return "AI_PROVIDER_RATE_LIMITED", "Analysis provider rate limit exceeded.", True
+            if status >= 500:
+                return "DEPENDENCY_UNAVAILABLE", "Upstream service returned a server error.", True
+            return "INTERNAL_ERROR", "Upstream service rejected the analysis request.", False
+        if isinstance(error, httpx.HTTPError):
+            return "DEPENDENCY_UNAVAILABLE", "Upstream service is unreachable.", True
+        return "INTERNAL_ERROR", "Unexpected error while analyzing campaign brief.", True
 
     async def _handle_failure(
         self,
         message: AbstractIncomingMessage,
         payload: dict[str, Any],
         attempt: int,
-        run_id: str | None,
+        run_id: int | None,
         error: Exception,
     ) -> None:
-        """Route failed tasks to `campaign.retry` or to DLQ when retries are exhausted."""
-        retry_delay = get_retry_delay_for_attempt(attempt)
+        """Route retryable failures to `campaign.retry` or publish terminal `campaign.task.failed`."""
+        error_code, safe_message, is_retryable = self._classify_error(error)
+        retry_delay = get_retry_delay_for_attempt(attempt) if is_retryable else None
 
         if retry_delay is not None and self._retry_exchange is not None:
             next_attempt = attempt + 1
@@ -339,24 +378,29 @@ class AnalysisConsumer:
                 await message.nack(requeue=False)
                 return
 
-        # Retries exhausted: notify Campaign Manager and dead-letter the original message
+        # Terminal failure (non-retryable error or retries exhausted)
+        retries_exhausted = is_retryable and (retry_delay is None)
         try:
             await self.publish_task_failed(
                 payload=payload,
                 attempt=attempt,
                 run_id=run_id,
-                error_message=str(error),
+                error_code=error_code,
+                error_message=safe_message,
+                retryable=is_retryable,
+                retries_exhausted=retries_exhausted,
             )
         except Exception as publish_exc:
             logger.exception("task_failed_event_publish_error", error=str(publish_exc))
 
         await message.nack(requeue=False)
         logger.error(
-            "task_retries_exhausted_sent_to_dlq",
+            "task_terminal_failure_sent_to_dlq",
             job_id=payload.get("jobId"),
             task_id=payload.get("taskId"),
             attempt=attempt,
             run=run_id,
+            error_code=error_code,
         )
 
     @staticmethod
@@ -368,5 +412,15 @@ class AnalysisConsumer:
         try:
             attempt = int(raw_attempt) if raw_attempt is not None else 1
             return max(1, attempt)
+        except (TypeError, ValueError):
+            return 1
+
+    @staticmethod
+    def _extract_run(payload: dict[str, Any]) -> int:
+        """Extract 1-based run number from payload (defaults to 1)."""
+        raw_run = payload.get("run")
+        try:
+            run = int(raw_run) if raw_run is not None else 1
+            return max(1, run)
         except (TypeError, ValueError):
             return 1

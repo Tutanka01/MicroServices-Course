@@ -7,8 +7,12 @@ import "time"
 const SimulatorMaxLatency = 3 * time.Second
 
 // Worst case of one text attempt, used to check that the deadline is not shorter
-// than the work it bounds: one generation call plus one repair call (D15), and
-// three internal calls (guideline, brand profile, upload).
+// than the work it bounds: one generation call plus one repair call (D15), each
+// bounded by LLMTimeout, and three internal calls (guideline, brand profile,
+// upload of the text asset), each bounded end to end by
+// GW_HTTP_RESPONSE_HEADER_TIMEOUT. The upload is a few KB: the file-service
+// client bounds an asset upload like a JSON call, never by the transfer timeout
+// (packages only), so the sum below is a true upper bound by construction.
 const (
 	llmCallsPerTextAttempt  = 2
 	httpCallsPerTextAttempt = 3

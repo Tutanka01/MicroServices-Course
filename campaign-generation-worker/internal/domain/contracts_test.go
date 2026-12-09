@@ -66,7 +66,11 @@ func resultExamples(t *testing.T) map[string]domain.Result {
 	return map[string]domain.Result{
 		"campaign.task.started.json": domain.NewStarted(text.Envelope, at),
 		"campaign.task.succeeded.json": domain.NewSucceeded(text.Envelope, []domain.ResultAsset{
-			{FileID: "file_900", Kind: domain.KindPost, ContentType: "text/markdown", SizeBytes: 1834},
+			{FileID: "file_900", Kind: domain.KindPost, ContentType: "text/markdown", SizeBytes: 1834,
+				Generation: &domain.Generation{
+					Provider: "openai", Model: "gpt-4o-mini-2024-07-18", PromptTemplateVersion: "1",
+					InputTokens: 1250, OutputTokens: 310, LLMCalls: 1,
+				}},
 		}, at),
 		"campaign.task.succeeded.package.json": domain.NewSucceeded(pkg.Envelope, []domain.ResultAsset{
 			{FileID: "file_950", Kind: domain.KindPackage, ContentType: "application/zip", SizeBytes: 482113},

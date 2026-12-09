@@ -103,6 +103,30 @@ func TestRecordConflicts(t *testing.T) {
 	assert.Error(t, l.RecordFinal(ctx, "task_1", 1, 1, domain.StateSucceeded, nil), "empty result")
 }
 
+func TestRecordDeferral(t *testing.T) {
+	ctx := context.Background()
+	l := newLog(t)
+	_, err := l.BeginDelivery(ctx, env(1))
+	require.NoError(t, err)
+	_, err = l.BeginDelivery(ctx, env(1))
+	require.NoError(t, err)
+
+	require.NoError(t, l.RecordDeferral(ctx, "task_1", 1, 1))
+	e, _, err := l.Get(ctx, "task_1", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.Deliveries, "the deferred delivery is no longer counted")
+	assert.Equal(t, domain.StateInProgress, e.State, "the state does not change")
+
+	require.NoError(t, l.RecordDeferral(ctx, "task_1", 1, 1))
+	require.ErrorIs(t, l.RecordDeferral(ctx, "task_1", 1, 1), domain.ErrLogConflict, "never below zero")
+	require.ErrorIs(t, l.RecordDeferral(ctx, "task_1", 1, 2), domain.ErrLogConflict, "another attempt")
+
+	_, err = l.BeginDelivery(ctx, env(1))
+	require.NoError(t, err)
+	require.NoError(t, l.RecordFinal(ctx, "task_1", 1, 1, domain.StateSucceeded, []byte(`{}`)))
+	require.ErrorIs(t, l.RecordDeferral(ctx, "task_1", 1, 1), domain.ErrLogConflict, "final run")
+}
+
 func TestPrune(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)

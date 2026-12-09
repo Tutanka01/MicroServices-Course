@@ -21,10 +21,11 @@ const (
 	QueuePackage    = "campaign.package"
 	QueueResults    = "campaign.results"
 	ExchangeRetry   = "campaign.retry"
-	// Results go to the queue campaign.results through the default exchange.
-	// The shared topology does not allow it yet (write on amq.default is
-	// refused); this changes once the broker owner adds the agreed route.
-	ResultsExchange   = ""
+	// ExchangeResults is a fanout exchange bound to the queue campaign.results.
+	// The worker may not write to the default exchange (amq.default).
+	ExchangeResults = "campaign.results"
+	// ResultsRoutingKey is ignored by the fanout exchange. We keep the queue
+	// name: it is harmless and keeps the logs readable.
 	ResultsRoutingKey = QueueResults
 	// HeaderRetryDelay selects the retry queue on ExchangeRetry. It must not
 	// start with "x-": RabbitMQ ignores those headers for matching.

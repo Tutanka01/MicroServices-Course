@@ -1,0 +1,16 @@
+{
+  "messageId": "msg_01J9A2B3C4D5E6F7G8H9J0K1L2",
+  "messageType": "campaign.analysis.requested",
+  "schemaVersion": "1.1",
+  "jobId": "job_01J9A100000000000000000001",
+  "taskId": "tsk_01J9A100000000000000000002",
+  "campaignId": "cmp_01J9A000000000000000000001",
+  "companyId": "org_01J99000000000000000000001",
+  "taskType": "BRIEF_ANALYSIS",
+  "run": 1,
+  "attempt": 1,
+  "correlationId": "corr:cmp_01J9A000000000000000000001:job_01J9A100000000000000000001",
+  "input": {
+    "briefFileId": "fil_01J99900000000000000000001"
+  }
+}

@@ -11,10 +11,14 @@ example each. Each schema is self-contained: no `$ref` to another file. Design a
 | `campaign.task.succeeded` (schema 1.0) | `campaign.results` | generation worker → campaign manager | [schema](campaign.task.succeeded.schema.json) | [text](examples/campaign.task.succeeded.json), [package](examples/campaign.task.succeeded.package.json) |
 | `campaign.task.failed` (schema 1.0) | `campaign.results` | generation worker → campaign manager | [schema](campaign.task.failed.schema.json) | [example](examples/campaign.task.failed.json) |
 
+The worker publishes the results to the fanout exchange `campaign.results`, bound to the queue of the same name. It
+does not use the default exchange.
+
 ## Rules for consumers
 
-- **Unknown fields are ignored** (`additionalProperties: true`). A 1.x version may add optional fields, for example a
-  `generation` object (model, tokens) in results; it never holds prompts or brief content.
+- **Unknown fields are ignored** (`additionalProperties: true`). A 1.x version may add optional fields. The first one:
+  each text asset of a `task.succeeded` carries an optional `generation` object (provider, model, prompt template
+  version, tokens, LLM calls); it never holds prompts, brief content or generated text.
 - `schemaVersion` matches `^1\.[0-9]+$`: any 1.x is accepted.
 - `run` is echoed unchanged in every result; drop results whose `run` is older than the current one.
 - `task.started` is published at **each attempt**. The text watchdog counts from the last one (960 s real, 40 s demo).

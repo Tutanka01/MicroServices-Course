@@ -1,0 +1,8 @@
+# Text files keep LF line endings on every OS, even with core.autocrlf=true on Windows: the
+# shell scripts and config files mounted into the Linux containers (file-service/deploy/minio/
+# init.sh, deploy/rabbitmq/*) break with CRLF.
+* text=auto eol=lf
+
+# Windows batch files need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf

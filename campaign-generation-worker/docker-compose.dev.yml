@@ -1,6 +1,6 @@
 # Local development stack.
-#   make dev-up        RabbitMQ only (the worker runs on the host: make run)
-#   make dev-workers   RabbitMQ + 3 worker replicas in containers (profile "worker")
+#   make dev-up        RabbitMQ only (the worker runs on the host: make run, make stubs)
+#   make dev-workers   RabbitMQ + dev stubs + 3 worker replicas in containers (profile "worker")
 # Ports are bound to localhost only; the worker publishes none.
 name: generation-worker-dev
 
@@ -20,6 +20,21 @@ services:
       retries: 20
       start_period: 10s
 
+  # Stand-ins for best-practices, auth-company and file-service (internal/devstubs),
+  # on one port. Files are kept in memory. Port 8090 on localhost to inspect them:
+  #   curl -s localhost:8090/dev/files
+  devstubs:
+    profiles: ["worker"]
+    build:
+      context: .
+      target: devstubs
+    image: generation-worker-devstubs:dev
+    ports:
+      - "127.0.0.1:8090:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # Same settings as deploy/compose.generation-worker.yml, with dev values.
   # The AMQP credentials come from the shell or from .env (never committed).
   generation-worker:
@@ -36,10 +51,10 @@ services:
       GW_AMQP_PASSWORD: ${GW_AMQP_PASSWORD:-}
       GW_LOG_LEVEL: ${GW_LOG_LEVEL:-info}
       GW_TIME_SCALE: "60" # matches the demo definitions (retry delays / 60)
-      # Not called yet (walking skeleton); required by the configuration.
-      GW_BEST_PRACTICES_URL: http://best-practices:8080
-      GW_AUTH_COMPANY_URL: http://auth-company:8080
-      GW_FILE_SERVICE_URL: http://file-service:8080
+      # The dev stubs answer for the three internal services.
+      GW_BEST_PRACTICES_URL: http://devstubs:8080
+      GW_AUTH_COMPANY_URL: http://devstubs:8080
+      GW_FILE_SERVICE_URL: http://devstubs:8080
     volumes:
       - worker-data:/data # task log shared by the replicas
     tmpfs:
@@ -50,8 +65,10 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+      devstubs:
+        condition: service_started
     restart: unless-stopped
-    stop_grace_period: 35s # tasks still running after it are killed and redelivered (bounded grace: step 3.5)
+    stop_grace_period: 35s # > GW_SHUTDOWN_GRACE (30 s) + 3 s to requeue the abandoned tasks
 
 volumes:
   worker-data:

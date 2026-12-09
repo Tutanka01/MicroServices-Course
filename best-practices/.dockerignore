@@ -8,6 +8,9 @@ __pycache__/
 .env
 .env.*
 dev_keys/
+keys/
+*.pem
+*.key
 
 # Local database files
 data/
@@ -18,3 +21,5 @@ data/
 # Not needed to run the service
 tests/
 .git
+# Simulated pages are served by their own container, not by this service
+mock_sources/

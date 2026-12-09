@@ -1,18 +1,19 @@
 """
 Shared RabbitMQ topology constants for the Campaign Analysis Worker (Agreement CM-D1).
 
-All workers perform passive declares against pre-provisioned queues defined in
+All workers perform passive declares against pre-provisioned exchanges and queues defined in
 message-broker/definitions.json (or message-broker/definitions.demo.json for demo mode).
 """
 from __future__ import annotations
 
 from typing import Final
 
-# Primary work and result queues
+# Primary work and result queues/exchanges
 ANALYSIS_QUEUE: Final[str] = "campaign.analysis"
 GENERATION_QUEUE: Final[str] = "campaign.generation"
 MEDIA_QUEUE: Final[str] = "campaign.media"
 PACKAGE_QUEUE: Final[str] = "campaign.package"
+RESULTS_EXCHANGE: Final[str] = "campaign.results"
 RESULTS_QUEUE: Final[str] = "campaign.results"
 DEAD_LETTER_QUEUE: Final[str] = "campaign.dead-letter"
 

@@ -1,0 +1,6 @@
+# Send only the configuration and the plugin code: no certificates, keys, .env, tests or notes.
+*
+!traefik/
+!plugins/
+traefik/**/README.md
+plugins/**/*_test.go

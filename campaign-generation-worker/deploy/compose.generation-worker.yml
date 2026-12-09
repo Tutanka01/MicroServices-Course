@@ -41,9 +41,9 @@ services:
     # The image HEALTHCHECK probes /health/live (every 5 s, `generation-worker healthcheck`).
     # Readiness (/health/ready) is for monitoring and experiments, not for restarts.
     restart: unless-stopped
-    # SIGTERM stops consuming and waits for the tasks in progress. A task still running after
-    # this period is killed with the container and redelivered by RabbitMQ (never lost).
-    # The bounded grace period (GW_SHUTDOWN_GRACE) is enforced from step 3.5.
+    # SIGTERM stops consuming and gives the tasks in progress GW_SHUTDOWN_GRACE (30 s) to finish;
+    # the ones still running are then abandoned and requeued (3 s more at most), so the worker
+    # exits before this period ends. Keep it above GW_SHUTDOWN_GRACE + 3 s.
     stop_grace_period: 35s
     depends_on:
       rabbitmq:

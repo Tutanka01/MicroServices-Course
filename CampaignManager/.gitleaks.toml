@@ -1,0 +1,15 @@
+title = "campaign-manager gitleaks configuration"
+
+# Start from the default gitleaks rules (API keys, tokens, private keys, ...).
+[extend]
+useDefault = true
+
+# Local-only files that are git-ignored and never committed.
+[[allowlists]]
+description = "Git-ignored local files"
+paths = [
+  '''(^|/)\.env$''',
+  '''(^|/)\.venv/''',
+  '''(^|/)data/''',
+  '''(^|/)implementation\.md$''',
+]

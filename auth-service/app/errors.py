@@ -1,10 +1,10 @@
 """Error responses in the format of the architecture document (section 3.3)."""
 
-import uuid
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+from app.observability import correlation_id_from
 
 
 class ApiError(Exception):
@@ -18,8 +18,8 @@ class ApiError(Exception):
 
 
 def get_correlation_id(request: Request) -> str:
-    """Use the caller's X-Correlation-ID header, or create a new id."""
-    return request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
+    """The id set for this request by the observability middleware (checked and safe to log)."""
+    return getattr(request.state, "correlation_id", None) or correlation_id_from(request)
 
 
 def error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:

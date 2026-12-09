@@ -1,0 +1,67 @@
+# Integration stack: the gateway image in front of fake backends (traefik/whoami).
+# Run it with `make integration` from api-gateway/ (needs Docker and certs/, see the README).
+name: gateway-it
+
+services:
+  gateway:
+    build: ../..
+    ports:  # loopback only, on free ports
+      - "127.0.0.1:18080:80"
+      - "127.0.0.1:18443:443"
+      # Tests only: the real compose never publishes the internal metrics entrypoint.
+      - "127.0.0.1:18082:8082"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../../certs:/certs:ro
+    networks: [backend]
+
+  # A public service, routed like the real ones: no `entrypoints` label (HTTPS by default).
+  backend:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.it-backend.rule: PathPrefix(`/api/v1/test`)
+      traefik.http.services.it-backend.loadbalancer.server.port: "80"
+
+  # Like the Campaign Manager: per-user rate limit and body limit on its own router.
+  limited:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.it-limited.rule: PathPrefix(`/api/v1/limited`)
+      traefik.http.routers.it-limited.middlewares: rate-limit-user@file,body-limit@file
+      traefik.http.services.it-limited.loadbalancer.server.port: "80"
+
+  # Two replicas of one service (same labels): round robin, and a replica whose health check
+  # fails gets no traffic. replica-a is published on loopback so the tests can make it fail
+  # (whoami: POST /health with a status code).
+  replica-a:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    ports:
+      - "127.0.0.1:18081:80"
+    labels: &replica
+      traefik.enable: "true"
+      traefik.http.routers.it-replicas.rule: PathPrefix(`/api/v1/replicas`)
+      traefik.http.services.it-replicas.loadbalancer.server.port: "80"
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.path: /health
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.interval: 1s
+      traefik.http.services.it-replicas.loadbalancer.healthcheck.timeout: 1s
+
+  replica-b:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+    labels: *replica
+
+  # Never routed: no traefik.enable label (exposedByDefault is false).
+  hidden:
+    image: traefik/whoami:v1.12.0
+    networks: [backend]
+
+networks:
+  backend:
+    # The exact name traefik.yml expects (providers.docker.network). Without `name`, compose
+    # would call it gateway-it_backend and Traefik would not find it on the containers.
+    name: backend

@@ -30,6 +30,7 @@ const (
 var (
 	errAMQPDisconnected   = errors.New("rabbitmq connection closed")
 	errTopologyIncomplete = errors.New("rabbitmq topology not found yet")
+	errNotConsuming       = errors.New("task queues not consumed")
 )
 
 // amqpConn holds the current RabbitMQ connection, for the probes and metrics.
@@ -39,6 +40,13 @@ type amqpConn struct {
 
 func (c *amqpConn) set(conn *amqp.Connection) { c.p.Store(conn) }
 
+// close closes the current connection, if any.
+func (c *amqpConn) close() {
+	if conn := c.p.Load(); conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // connected reports whether a connection exists and is open.
 func (c *amqpConn) connected() bool {
 	conn := c.p.Load()
@@ -46,7 +54,8 @@ func (c *amqpConn) connected() bool {
 }
 
 // readinessCheckers are the checks of /health/ready: the task log takes the
-// write lock, the RabbitMQ connection is open, the topology was found.
+// write lock, the RabbitMQ connection is open, the topology was found, both
+// task queues are consumed.
 func (w *worker) readinessCheckers() []health.Checker {
 	return []health.Checker{
 		{Name: "sqlite", Check: w.taskLog.Ping},
@@ -59,6 +68,12 @@ func (w *worker) readinessCheckers() []health.Checker {
 		{Name: "topology", Check: func(context.Context) error {
 			if !w.topology.OK() {
 				return errTopologyIncomplete
+			}
+			return nil
+		}},
+		{Name: "consumers", Check: func(context.Context) error {
+			if !w.consuming.Load() {
+				return errNotConsuming
 			}
 			return nil
 		}},

@@ -1,0 +1,133 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightful.local/schemas/media-task.schema.json",
+  "title": "Brightful media task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "taskType",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "attempt",
+    "correlationId",
+    "run",
+    "channel",
+    "assetKind",
+    "input"
+  ],
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "messageType": {
+      "const": "campaign.media.task"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "taskType": {
+      "const": "MEDIA_GENERATION"
+    },
+    "jobId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "taskId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "campaignId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "companyId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "run": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "channel": {
+      "enum": [
+        "LINKEDIN",
+        "INSTAGRAM",
+        "TIKTOK",
+        "WEB"
+      ]
+    },
+    "assetKind": {
+      "const": "IMAGE"
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "prompt",
+        "format",
+        "analysis",
+        "brandProfileVersion",
+        "guidelineVersion"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "format": {
+          "const": "png"
+        },
+        "analysis": {
+          "type": "object",
+          "required": [
+            "summary",
+            "keyMessages"
+          ],
+          "properties": {
+            "summary": {
+              "type": "string"
+            },
+            "keyMessages": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "brandProfileVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "guidelineVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

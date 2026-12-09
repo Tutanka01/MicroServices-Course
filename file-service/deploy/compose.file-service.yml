@@ -1,0 +1,126 @@
+# File Service, MinIO and its one-shot setup, to merge into the team's compose file
+# (copy the services, or `docker compose -f compose.yml -f file-service/deploy/compose.file-service.yml`).
+# Relative paths are resolved from the directory of the first compose file (repository root).
+#
+# What the main compose file must provide:
+#   - the networks `backend` (services, gateway, Prometheus) and `data` (MinIO: only the
+#     File Service joins it, nothing else may reach the object storage, SAD ADR-06);
+#   - a Traefik gateway with the Docker provider on `backend`. It must be v3.6 or newer:
+#     the Docker provider of older releases cannot talk to Docker Engine 29;
+#   - the public key of the auth service as a file, mounted read-only (FS_JWT_KEY_FILE below);
+#   - an env file, never committed (FS_ENV_FILE below, default file-service/.env.file-service,
+#     git-ignored there by `.env.*`), with:
+#       MINIO_ROOT_USER, MINIO_ROOT_PASSWORD      MinIO and minio-init only
+#       MINIO_KMS_SECRET_KEY                      <name>:<base64 of 32 random bytes>, enables SSE-S3
+#       FS_MINIO_ACCESS_KEY=file-service
+#       FS_MINIO_SECRET_KEY                       secret of the dedicated MinIO user
+#       FS_DOWNLOAD_TOKEN_SECRET                  at least 32 bytes: openssl rand -base64 48
+#     `sh file-service/deploy/minio/gen-dev-env.sh file-service/.env.file-service` writes one
+#     with random values. Pass it to compose with `--env-file` (the ${...} below are read from it).
+#
+# Needed on the gateway, checked with file-service/scripts/smoke.sh --kill: a short dial timeout
+# (serversTransport.forwardingTimeouts.dialTimeout: 2s, set in api-gateway/traefik/traefik.yml),
+# so that a request sent to a replica that has just died is retried on the other one quickly.
+#
+# Prometheus must scrape every replica, not the service name once:
+#   scrape_configs:
+#     - job_name: file-service
+#       dns_sd_configs: [{ names: [file-service], type: A, port: 8080 }]
+#   (metrics on :8080/metrics; probes on /health/live and /health/ready)
+services:
+  file-service:
+    build:
+      context: ./file-service
+      args:
+        VERSION: ${FS_VERSION:-dev}
+        COMMIT: ${FS_COMMIT:-unknown}
+    image: ${FS_IMAGE:-brightfield/file-service:dev}
+    deploy:
+      replicas: 2 # SAD Table 11; they share the SQLite file on the file_db volume (ADR-03)
+    depends_on:
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      FS_MINIO_ENDPOINT: minio:9000
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?see the header of this file}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?see the header of this file}
+      FS_DOWNLOAD_TOKEN_SECRET: ${FS_DOWNLOAD_TOKEN_SECRET:?see the header of this file}
+      FS_JWT_PUBLIC_KEY_PATH: /run/keys/jwt_public.pem
+      # Demo durations (D17). Real values: 720h / 1h / 15m (the defaults).
+      FS_RETENTION: ${FS_RETENTION:-12h}
+      FS_JANITOR_INTERVAL: ${FS_JANITOR_INTERVAL:-1m}
+      FS_PENDING_TIMEOUT: ${FS_PENDING_TIMEOUT:-2m}
+    # No `ports:`: only the gateway reaches the public routes, and only the
+    # backend network reaches /internal/*, /health/* and /metrics.
+    expose: ["8080"]
+    volumes:
+      - file_db:/data
+      - ${FS_JWT_KEY_FILE:-./auth-service/keys/jwt_public.pem}:/run/keys/jwt_public.pem:ro
+    tmpfs:
+      - /tmp:size=64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The image HEALTHCHECK probes /health/ready (every 10 s): a replica that cannot reach
+    # SQLite or MinIO is unhealthy, the gateway stops routing to it and autoheal restarts it.
+    restart: unless-stopped
+    stop_grace_period: 30s # the service waits up to 25 s for transfers in flight
+    networks: [backend, data]
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      traefik.docker.network: backend
+      # Only the public prefix is routed (D12). Never add /internal, /health or /metrics.
+      traefik.http.routers.file-service.rule: PathPrefix(`/api/v1/files`)
+      traefik.http.routers.file-service.middlewares: file-service-retry
+      # Connection errors only (a replica that died), never an HTTP answer.
+      traefik.http.middlewares.file-service-retry.retry.attempts: "2"
+      traefik.http.services.file-service.loadbalancer.server.port: "8080"
+      traefik.http.services.file-service.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.file-service.loadbalancer.healthcheck.interval: 5s
+      traefik.http.services.file-service.loadbalancer.healthcheck.timeout: 3s
+
+  # Same images and settings as file-service/docker-compose.dev.yml (see deploy/minio/README.md).
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?see the header of this file}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?see the header of this file}
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?see the header of this file}
+    # No `ports:`: MinIO is reachable from the data network only.
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+    networks: [data]
+
+  # Bucket, default SSE-S3 encryption, file-service user and policy (D13, D14). Runs once.
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/deploy/init.sh"]
+    environment:
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?see the header of this file}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?see the header of this file}
+      FS_MINIO_BUCKET: brightfield-files
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?see the header of this file}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?see the header of this file}
+    volumes:
+      - ./file-service/deploy/minio/init.sh:/deploy/init.sh:ro
+    restart: "no"
+    networks: [data]
+
+volumes:
+  file_db:
+  minio_data:

@@ -1,0 +1,6 @@
+# Send only what the build needs: no .env, no local data or keys, no tests, no notes.
+*
+!requirements.txt
+!app/
+**/__pycache__/
+**/*.pyc

@@ -9,7 +9,9 @@
       "name": "admin",
       "password_hash": "4EGrPFDNwTT8NhTyjipXBz8zjKaPNSVRGhbzyFPt7rhXx6a5",
       "hashing_algorithm": "rabbit_password_hashing_sha256",
-      "tags": ["administrator"]
+      "tags": [
+        "administrator"
+      ]
     },
     {
       "name": "generation-worker",
@@ -20,6 +22,18 @@
     {
       "name": "analysis-worker",
       "password_hash": "got6kMevXPfovI9dy99YwEHzGeY+gMiKypDdH87/F6jJaBo+",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "campaign-manager",
+      "password_hash": "vSPwl8gAeoleOIcpYBPlhhld1tAGsxXCGB5lukG67wjVp9DH",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "media-worker",
+      "password_hash": "dkfXnRLO8MAtZEwGvxYIwylSiAsfa/lQu7IHDDAb1ZSfHlGe",
       "hashing_algorithm": "rabbit_password_hashing_sha256",
       "tags": []
     }
@@ -45,6 +59,20 @@
       "configure": "^$",
       "write": "^(campaign\\.results|campaign\\.retry)$",
       "read": "^campaign\\.analysis$"
+    },
+    {
+      "user": "campaign-manager",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(amq\\.default|campaign\\.analysis|campaign\\.generation|campaign\\.media|campaign\\.package)$",
+      "read": "^campaign\\.results$"
+    },
+    {
+      "user": "media-worker",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^(campaign\\.results|campaign\\.retry)$",
+      "read": "^campaign\\.media$"
     }
   ],
   "exchanges": [
@@ -52,6 +80,15 @@
       "name": "campaign.retry",
       "vhost": "/",
       "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "campaign.results",
+      "vhost": "/",
+      "type": "fanout",
       "durable": true,
       "auto_delete": false,
       "internal": false,
@@ -196,6 +233,14 @@
         "x-match": "all",
         "retry-delay": "300s"
       }
+    },
+    {
+      "source": "campaign.results",
+      "vhost": "/",
+      "destination": "campaign.results",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
     }
   ]
 }

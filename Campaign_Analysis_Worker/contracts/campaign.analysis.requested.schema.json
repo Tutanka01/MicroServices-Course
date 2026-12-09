@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Brief analysis task (queue campaign.analysis)",
+  "description": "Published by the campaign manager on campaign.analysis, consumed by the analysis worker. Read-only on File Service (D6). Unknown fields are ignored.",
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "messageType": {
+      "const": "campaign.analysis.requested"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "campaignId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "taskType": {
+      "enum": [
+        "BRIEF_ANALYSIS"
+      ]
+    },
+    "run": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "briefFileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "description": "Read via GET /internal/v1/files/{briefFileId}/content?companyId={companyId}."
+        }
+      },
+      "required": [
+        "briefFileId"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "messageId",
+    "messageType",
+    "schemaVersion",
+    "jobId",
+    "taskId",
+    "campaignId",
+    "companyId",
+    "taskType",
+    "run",
+    "attempt",
+    "correlationId",
+    "input"
+  ],
+  "additionalProperties": true
+}

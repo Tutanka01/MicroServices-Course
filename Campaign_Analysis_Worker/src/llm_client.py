@@ -49,14 +49,22 @@ class LLMClient:
         """Return the current state of the circuit breaker (closed, open, half-open)."""
         return str(self._breaker.current_state)
 
-    async def analyze_brief(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def analyze_brief(
+        self,
+        payload: dict[str, Any],
+        brief_content: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Send the campaign brief to the LLM API through the circuit breaker."""
-        request_body = {
+        request_body: dict[str, Any] = {
             "jobId": payload.get("jobId"),
             "taskId": payload.get("taskId"),
+            "campaignId": payload.get("campaignId"),
+            "companyId": payload.get("companyId"),
             "correlationId": payload.get("correlationId"),
             "input": payload.get("input", {}),
         }
+        if brief_content is not None:
+            request_body["brief"] = brief_content
 
         log = logger.bind(
             job_id=payload.get("jobId"),

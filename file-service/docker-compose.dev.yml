@@ -1,0 +1,141 @@
+# Local development stack of the File Service.
+#
+#   make dev-up       MinIO and its one-shot setup (enough for `make run-dev`
+#                     and `make test-integration`)
+#   make dev-service  the same, plus two replicas of the service in containers
+#                     behind a Traefik gateway (compose profile "service")
+#   make dev-down     stop everything
+#
+# Secrets are read from deploy/minio/dev.env, generated locally and git-ignored
+# (`make dev-env`, see deploy/minio/README.md). Ports are bound to localhost only.
+#
+# Images: the official minio/minio and minio/mc images are no longer published;
+# pgsty/minio and pgsty/mc are the community-maintained builds, pinned to an
+# exact release.
+name: file-service-dev
+
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make dev-env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make dev-env}
+      # Static KMS key of the demo (D13): enables SSE-S3. Production: a real KMS.
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?run make dev-env}
+    ports:
+      - "127.0.0.1:${FS_DEV_MINIO_PORT:-9000}:9000"          # S3 API
+      - "127.0.0.1:${FS_DEV_MINIO_CONSOLE_PORT:-9001}:9001"  # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Bucket, default SSE-S3 encryption, file-service user and policy (D13, D14).
+  # Runs once and exits; the file-service container must wait for it with
+  # `condition: service_completed_successfully`.
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/deploy/init.sh"]
+    environment:
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make dev-env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make dev-env}
+      FS_MINIO_BUCKET: brightfield-files
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?run make dev-env}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?run make dev-env}
+      FS_DEV_OTHER_BUCKET: brightfield-other # dev only, for the integration tests
+    volumes:
+      - ./deploy/minio/init.sh:/deploy/init.sh:ro
+    restart: "no"
+
+  # Two replicas sharing the SQLite file (SAD Table 11, ADR-03). Same settings
+  # as deploy/compose.file-service.yml, with the demo durations (D17).
+  file-service:
+    profiles: [service]
+    build:
+      context: .
+      args:
+        VERSION: ${FS_VERSION:-dev}
+        COMMIT: ${FS_COMMIT:-unknown}
+    image: ${FS_IMAGE:-file-service:dev}
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      FS_MINIO_ENDPOINT: minio:9000
+      FS_MINIO_ACCESS_KEY: ${FS_MINIO_ACCESS_KEY:?run make dev-env}
+      FS_MINIO_SECRET_KEY: ${FS_MINIO_SECRET_KEY:?run make dev-env}
+      FS_DOWNLOAD_TOKEN_SECRET: ${FS_DOWNLOAD_TOKEN_SECRET:?run make dev-env}
+      FS_JWT_PUBLIC_KEY_PATH: /run/keys/jwt_public.pem
+      FS_LOG_LEVEL: ${FS_LOG_LEVEL:-info}
+      FS_RETENTION: 12h
+      FS_JANITOR_INTERVAL: 1m
+      FS_PENDING_TIMEOUT: 2m
+    volumes:
+      - file-db:/data
+      # Dev key pair standing in for the auth service (`make dev-keys`).
+      - ./data/dev/jwt_public.pem:/run/keys/jwt_public.pem:ro
+    # Dev only: the internal routes of each replica on localhost, for the smoke
+    # script and for a generation-worker running on the host. In the team stack
+    # the service publishes no port at all.
+    ports:
+      - "127.0.0.1:${FS_DEV_SERVICE_PORTS:-18081-18082}:8080"
+    tmpfs:
+      - /tmp:size=64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 30s # the service waits up to 25 s for transfers in flight
+    labels:
+      autoheal: "true"
+      traefik.enable: "true"
+      # Only the public prefix is routed: /internal/*, /health/* and /metrics
+      # are not reachable through the gateway (D12).
+      traefik.http.routers.file-service.rule: PathPrefix(`/api/v1/files`)
+      # A request sent to a replica that has just died is tried once more on
+      # the other one (connection errors only, never on an HTTP answer).
+      traefik.http.routers.file-service.middlewares: file-service-retry
+      traefik.http.middlewares.file-service-retry.retry.attempts: "2"
+      traefik.http.services.file-service.loadbalancer.server.port: "8080"
+      traefik.http.services.file-service.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.file-service.loadbalancer.healthcheck.interval: 5s
+      traefik.http.services.file-service.loadbalancer.healthcheck.timeout: 3s
+
+  # Minimal gateway, to check the routing rule and the load balancing locally.
+  # The real one belongs to the api-gateway owner.
+  gateway:
+    profiles: [service]
+    # v3.6: the Docker provider of older releases (v3.1 included) cannot talk
+    # to Docker Engine 29 and silently finds no container.
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      # A killed replica does not refuse connections, it stops answering: with
+      # the default dial timeout (30 s) the retry below would come too late.
+      - --serversTransport.forwardingTimeouts.dialTimeout=2s
+      - --ping=true
+    ports:
+      - "127.0.0.1:${FS_DEV_GATEWAY_PORT:-8088}:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  minio-data:
+  file-db:
