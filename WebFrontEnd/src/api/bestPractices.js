@@ -1,19 +1,27 @@
-import { apiRequest } from "./client";
+import { apiRequest } from "./client.js";
+import { CHANNELS } from "../lib/labels.js";
 
-export const GUIDELINE_CHANNELS = ["LINKEDIN", "INSTAGRAM", "TIKTOK", "WEB"];
+function checkChannel(channel) {
+  if (!CHANNELS.includes(channel)) throw new Error(`Unsupported channel: ${channel}`);
+}
 
-export function getBestPractices(channel, version) {
-  if (!GUIDELINE_CHANNELS.includes(channel)) throw new Error(`Unsupported channel: ${channel}`);
+/** GET /api/v1/guidelines/{channel}: the active version, or `version`. */
+export function getGuideline(channel, version, options) {
+  checkChannel(channel);
   const query = version ? `?version=${encodeURIComponent(version)}` : "";
-  return apiRequest(`/api/v1/guidelines/${channel}${query}`);
+  return apiRequest(`/api/v1/guidelines/${channel}${query}`, options);
 }
 
-export function getGuidelineVersions(channel) {
-  if (!GUIDELINE_CHANNELS.includes(channel)) throw new Error(`Unsupported channel: ${channel}`);
-  return apiRequest(`/api/v1/guidelines/${channel}/versions`);
+/** GET /api/v1/guidelines/{channel}/versions: every version, newest first. */
+export function getGuidelineVersions(channel, options) {
+  checkChannel(channel);
+  return apiRequest(`/api/v1/guidelines/${channel}/versions`, options);
 }
 
-export async function getAllBestPractices() {
-  const entries = await Promise.all(GUIDELINE_CHANNELS.map(async channel => [channel, await getBestPractices(channel)]));
-  return Object.fromEntries(entries);
+/** Active guideline of every channel. A channel without one is {error}, not a failure of all. */
+export async function getAllGuidelines(options) {
+  const results = await Promise.allSettled(CHANNELS.map((channel) => getGuideline(channel, undefined, options)));
+  return CHANNELS.map((channel, i) =>
+    results[i].status === "fulfilled" ? { channel, guideline: results[i].value } : { channel, error: results[i].reason },
+  );
 }

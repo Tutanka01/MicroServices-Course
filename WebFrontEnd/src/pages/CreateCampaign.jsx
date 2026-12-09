@@ -1,12 +1,94 @@
-import {useRef,useState} from "react";
-import {Link,useNavigate} from "react-router-dom";
-import {ArrowLeft,Instagram,Linkedin,Video,Globe,UploadCloud,X,CheckCircle2} from "lucide-react";
-import {useStore} from "../store.jsx";
-const channels=[["Instagram",Instagram],["LinkedIn",Linkedin],["TikTok",Video],["Web",Globe]];
-const MAX=20*1024*1024;const allowed=["application/pdf","text/plain","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/msword","image/png","image/jpeg"];
-export default function CreateCampaign(){
- const [name,setName]=useState("");const [objective,setObjective]=useState("Brand awareness");const [brief,setBrief]=useState("");const [chosen,setChosen]=useState(["Instagram"]);const [files,setFiles]=useState([]);const [errors,setErrors]=useState([]);const input=useRef(null);const {createCampaign}=useStore();const nav=useNavigate();
- function addFiles(list){const next=[...files];const issues=[];Array.from(list).forEach(f=>{if(!allowed.includes(f.type)){issues.push(`${f.name}: unsupported format.`);return}if(f.size>MAX){issues.push(`${f.name}: file exceeds 20 MB.`);return}if(!next.some(x=>x.name===f.name&&x.size===f.size))next.push(f)});setFiles(next);setErrors(issues)}
- function submit(e){e.preventDefault();const issues=[];if(name.trim().length<3)issues.push("Campaign name must contain at least 3 characters.");if(!chosen.length)issues.push("Select at least one channel.");if(brief.trim().length<10)issues.push("Brief must contain at least 10 characters.");setErrors(issues);if(issues.length)return;const id=createCampaign({name:name.trim(),objective,brief:brief.trim(),channels:chosen,files});nav(`/campaigns/${id}`)}
- return <><Link className="back" to="/campaigns"><ArrowLeft size={13}/> Back to campaigns</Link><div className="heading"><div><p className="eyebrow">NEW WORKFLOW</p><h1>Create a campaign</h1><p className="sub">Define your brief, choose channels and attach reference files.</p></div></div><form className="card form" onSubmit={submit} noValidate><h2>Campaign details</h2><label>Campaign name *<input value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Summer product launch" maxLength={100}/></label><label>Campaign objective<select value={objective} onChange={e=>setObjective(e.target.value)}><option>Brand awareness</option><option>Product awareness</option><option>Sales conversion</option><option>Community engagement</option><option>Lead generation</option></select></label><hr/><h2>Distribution channels *</h2><p className="hint">Choose one or more channels for this campaign.</p><div className="channels">{channels.map(([label,Icon])=><button type="button" key={label} className={chosen.includes(label)?"chosen":""} onClick={()=>setChosen(c=>c.includes(label)?c.filter(x=>x!==label):[...c,label])}><Icon size={17}/>{label}{chosen.includes(label)&&<CheckCircle2 size={14}/>}</button>)}</div><hr/><h2>Campaign brief *</h2><label>Describe what you want to communicate<textarea value={brief} onChange={e=>setBrief(e.target.value)} rows={5} placeholder="Describe the product, audience, key message, tone of voice and any visual direction…"/></label><hr/><h2>Reference files</h2><p className="hint">PDF, DOC, DOCX, TXT, PNG or JPG · 20 MB maximum per file.</p><input ref={input} type="file" hidden multiple accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg" onChange={e=>{addFiles(e.target.files);e.target.value=""}}/><div className="upload"><UploadCloud size={22}/><span><b>Attach campaign files</b><small>Choose briefs, brand references or visual assets</small></span><button type="button" onClick={()=>input.current?.click()}>Browse files</button></div>{files.length>0&&<div className="file-list">{files.map((f,i)=><div className="file-row" key={`${f.name}-${i}`}><span><b>{f.name}</b><small>{(f.size/1024/1024).toFixed(2)} MB</small></span><button type="button" className="icon-button" onClick={()=>setFiles(x=>x.filter((_,j)=>i!==j))} aria-label={`Remove ${f.name}`}><X size={15}/></button></div>)}</div>}{errors.length>0&&<div className="validation-errors">{errors.map(x=><p key={x}>{x}</p>)}</div>}<div className="form-footer"><span className="hint">* Required fields</span><button className="primary">Create campaign <ArrowLeft size={14} style={{transform:"rotate(180deg)"}}/></button></div></form></>
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { ArrowLeft, ArrowRight, Instagram, Linkedin, Video, Globe, CheckCircle2, ImageIcon } from "lucide-react";
+import { briefFromText, briefProblem, createCampaign, uploadBrief } from "../api/campaigns.js";
+import { CHANNELS, channelLabel } from "../lib/labels.js";
+import { readPreferences, requestAutoGenerate } from "../lib/preferences.js";
+import BriefInput, { briefFile, emptyBrief } from "../components/BriefInput.jsx";
+import { ErrorNotice } from "../components/Feedback.jsx";
+
+const ICONS = { LINKEDIN: Linkedin, INSTAGRAM: Instagram, TIKTOK: Video, WEB: Globe };
+
+export default function CreateCampaign() {
+  const navigate = useNavigate();
+  const prefs = readPreferences();
+  const [name, setName] = useState("");
+  const [channels, setChannels] = useState(["LINKEDIN"]);
+  const [brief, setBrief] = useState(emptyBrief);
+  const [includeMedia, setIncludeMedia] = useState(prefs.includeMedia);
+  const [autoGenerate, setAutoGenerate] = useState(prefs.autoGenerate);
+  const [problems, setProblems] = useState([]);
+  const [error, setError] = useState(null);
+  const [step, setStep] = useState("");
+
+  const toggle = (channel) => setChannels((list) => (list.includes(channel) ? list.filter((c) => c !== channel) : [...list, channel]));
+
+  async function submit(event) {
+    event.preventDefault();
+    setError(null);
+    const issues = [];
+    if (!name.trim()) issues.push("Give the campaign a name.");
+    if (!channels.length) issues.push("Select at least one channel.");
+    const { file, problem } = briefFile(brief, name, { briefFromText, briefProblem });
+    if (problem) issues.push(problem);
+    setProblems(issues);
+    if (issues.length) return;
+
+    let campaign;
+    try {
+      setStep("Creating the campaign…");
+      campaign = await createCampaign({ name: name.trim(), channels: CHANNELS.filter((c) => channels.includes(c)) });
+    } catch (err) {
+      setStep("");
+      return setError(err);
+    }
+    try {
+      setStep("Uploading the brief…");
+      await uploadBrief(campaign.campaignId, file);
+      if (autoGenerate) requestAutoGenerate(campaign.campaignId, { includeMedia });
+      navigate(`/campaigns/${campaign.campaignId}`, { replace: true });
+    } catch (err) {
+      // The campaign exists: continue on its page, where the brief can be sent again.
+      navigate(`/campaigns/${campaign.campaignId}`, { replace: true, state: { briefError: err.message } });
+    }
+  }
+
+  const busy = Boolean(step);
+  return (
+    <>
+      <Link className="back" to="/campaigns"><ArrowLeft size={13} /> Back to campaigns</Link>
+      <div className="heading"><div><p className="eyebrow">NEW WORKFLOW</p><h1>Create a campaign</h1><p className="sub">Name it, choose its channels and give the brief. Brightfield analyses it, then generates the content.</p></div></div>
+      <form className="card form" onSubmit={submit} noValidate>
+        <h2>Campaign details</h2>
+        <label>Campaign name *<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Spring product launch" maxLength={200} disabled={busy} autoFocus /></label>
+        <hr />
+        <h2>Distribution channels *</h2>
+        <p className="hint">Each channel gets its own texts (and an image if you ask for one), following its active best practices.</p>
+        <div className="channels">
+          {CHANNELS.map((channel) => {
+            const Icon = ICONS[channel];
+            const chosen = channels.includes(channel);
+            return (
+              <button type="button" key={channel} className={chosen ? "chosen" : ""} aria-pressed={chosen} onClick={() => toggle(channel)} disabled={busy}>
+                <Icon size={17} />{channelLabel(channel)}{chosen && <CheckCircle2 size={14} />}
+              </button>
+            );
+          })}
+        </div>
+        <hr />
+        <h2>Campaign brief *</h2>
+        <BriefInput value={brief} onChange={setBrief} disabled={busy} />
+        <hr />
+        <h2>Generation</h2>
+        <label className="check-row"><input type="checkbox" checked={includeMedia} onChange={(e) => setIncludeMedia(e.target.checked)} disabled={busy} /><span><b><ImageIcon size={13} /> Also generate one image per channel</b><small>Images take longer than texts.</small></span></label>
+        <label className="check-row"><input type="checkbox" checked={autoGenerate} onChange={(e) => setAutoGenerate(e.target.checked)} disabled={busy} /><span><b>Start generating as soon as the brief is analysed</b><small>Otherwise, review the analysis first and start it yourself.</small></span></label>
+        {problems.length > 0 && <div className="validation-errors">{problems.map((p) => <p key={p}>{p}</p>)}</div>}
+        <ErrorNotice error={error} compact />
+        <div className="form-footer">
+          <span className="hint">{step || "* Required fields"}</span>
+          <button className="primary" disabled={busy}>{busy ? "Please wait…" : "Create campaign"} <ArrowRight size={14} /></button>
+        </div>
+      </form>
+    </>
+  );
 }

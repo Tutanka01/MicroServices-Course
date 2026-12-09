@@ -1,0 +1,155 @@
+/* Components of the live (API-connected) pages. Same visual language as styles.css. */
+
+[hidden]{display:none!important}
+.muted{color:#a0a7b5}
+.full{width:100%;justify-content:center}
+button:disabled,.primary:disabled{opacity:.5;cursor:not-allowed}
+
+/* Status badges */
+.status{display:inline-flex;align-items:center;gap:6px}
+.status.warning{background:#fff3e6;color:#c07a2c}
+.status.info{background:#eef3ff;color:#4f6fc4}
+.status-dot{width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+
+/* Loading, errors, empty states */
+.spinner{display:flex;align-items:center;gap:9px;color:#8992a2;padding:22px;justify-content:center;font-size:11px}
+.spinner.inline{display:inline-flex;padding:0}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.error-notice{display:flex;align-items:flex-start;gap:10px;background:#fff0ef;color:#b4544f;border:1px solid #fadcd9;border-radius:9px;padding:12px 14px;margin:0 0 16px;font-size:11px}
+.error-notice.compact{margin:12px 0}
+.error-notice div{flex:1}
+.error-notice p{margin:0;line-height:1.5}
+.error-notice small{display:block;color:#c98c88;margin-top:4px;font-size:9px}
+.error-notice .text-button{color:#b4544f;font-weight:700;display:inline-flex;gap:5px;align-items:center;font-size:10px}
+.empty-state{display:grid;justify-items:center;gap:8px;text-align:center;padding:30px 20px;color:#7d8596}
+.empty-state b{font:700 14px Manrope;color:#354056}
+.empty-state p{margin:0;max-width:420px;line-height:1.6;font-size:11px}
+.empty-icon{display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:#f0edff;color:#6f63c8;margin-bottom:4px}
+
+/* Callouts */
+.callout{display:flex;align-items:center;gap:13px;border-radius:10px;padding:14px 16px;margin-bottom:18px;border:1px solid}
+.callout div{flex:1}
+.callout b{font-size:12px}
+.callout p{margin:4px 0 0;font-size:11px;line-height:1.5}
+.callout.warning{background:#fff8ec;border-color:#f6e4c4;color:#9a6a24}
+.callout.success{background:#effaf4;border-color:#d3efe0;color:#317f5f}
+
+/* Forms */
+.check-row{display:flex!important;align-items:flex-start;gap:10px;cursor:pointer}
+.check-row input{width:auto!important;display:inline-block!important;margin:2px 0 0!important}
+.check-row b{display:inline-flex;align-items:center;gap:5px}
+.check-row small{display:block;font-weight:400;color:#929aaa;margin-top:3px}
+.check-row.inline{margin:0!important}
+.segmented{display:inline-flex;background:#f3f4f8;border-radius:9px;padding:3px;gap:3px;margin-bottom:6px}
+.segmented button{border:0;background:transparent;border-radius:7px;padding:8px 12px;font-size:10px;font-weight:600;color:#6e7789;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.segmented button.selected{background:white;color:#6f63c8;box-shadow:0 1px 3px #26334b14}
+.brief-input .file-row span{display:flex;align-items:center;gap:8px}
+.brief-input textarea{min-height:140px}
+.brief-form{margin-top:16px}
+.brief-form textarea,.brief-form input{display:block;width:100%;margin-top:8px;border:1px solid #e4e7ee;border-radius:7px;padding:10px;font-size:11px;outline:0}
+.brief-form label{display:block;font-size:10px;font-weight:700;color:#4c566a;margin:12px 0}
+.form-footer{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px}
+.hint{color:#929aaa;font-size:10px;line-height:1.5}
+.hint svg{vertical-align:-2px}
+
+/* Campaign details */
+.heading-meta{display:flex;align-items:center;gap:12px;margin-top:10px;color:#8992a2;font-size:11px}
+.heading-actions{display:flex;align-items:center;gap:12px}
+.detail-main,.detail-side{padding:0;display:grid;gap:16px}
+.panel{padding:20px}
+.panel-title select{border:1px solid #e4e7ee;border-radius:7px;padding:8px;font-size:10px;color:#354056;background:white;max-width:300px}
+.stepper{display:flex;gap:0;list-style:none;padding:0;margin:0 0 18px;background:white;border:1px solid #eceef3;border-radius:11px;overflow:hidden}
+.stepper li{flex:1;display:flex;align-items:center;gap:9px;padding:13px 16px;font-size:11px;font-weight:600;color:#a0a7b5;border-right:1px solid #f0f1f5}
+.stepper li:last-child{border-right:0}
+.stepper li span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#f1f2f6;font-size:10px}
+.stepper li.done{color:#36966f}
+.stepper li.done span{background:#eaf7f0}
+.stepper li.current{color:#6f63c8;background:#faf9ff}
+.stepper li.current span{background:#6f63c8;color:white}
+.stepper li.error{color:#ca6861}
+.stepper li.error span{background:#fff0ef}
+.generate-box .empty-state{padding:20px 10px 8px}
+.generate-actions{display:flex;justify-content:center;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 0 4px}
+.regenerate{border-top:1px solid #eff0f4;margin-top:20px;padding-top:14px}
+.regenerate .generate-actions{justify-content:flex-end}
+.job-header{margin-bottom:18px}
+.job-header-top{display:flex;align-items:center;gap:12px;margin-bottom:10px;font-size:11px;color:#7d8596}
+.job-header-top b{margin-left:auto;font:800 20px Manrope;color:#6f63c8}
+.large-progress span.animated,.progress.animated span{background-image:linear-gradient(90deg,#8b7fda 0%,#b0a6ef 50%,#8b7fda 100%);background-size:200% 100%;animation:shimmer 1.6s linear infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+.channel-section{margin-top:18px}
+.channel-section h3{font:700 12px Manrope;color:#4c566a;margin:0 0 10px}
+.asset-card.failed{border-color:#f6dcda}
+.asset-card .asset-preview{display:block;color:inherit;overflow:hidden}
+.asset-card .asset-preview>.asset-placeholder,.asset-card .asset-preview>.preview-fallback{height:100%;display:grid;place-items:center;align-content:center;gap:6px}
+.asset-card.failed .asset-placeholder{color:#e0a29e}
+.asset-card .file-image{width:100%;height:100%;object-fit:cover;display:block}
+.asset-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:10px}
+.asset-actions a{color:#6f63c8;font-weight:600}
+.retry-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;padding:12px 14px;background:#fff8f7;border:1px solid #f6dcda;border-radius:9px;font-size:10px;color:#a2524d}
+.retry-bar span{flex:1;min-width:200px}
+.analysis{margin-top:14px}
+.analysis ul{margin:4px 0 10px;padding-left:16px;font-size:10px;color:#657084;line-height:1.6}
+.analysis p{font-size:10px;color:#657084;line-height:1.6;margin:4px 0 10px}
+.analysis .detail-label{margin:10px 0 2px}
+.detail-side .file-line{display:flex;align-items:center;gap:6px;font-size:11px;margin:0 0 4px;word-break:break-all}
+.secondary-button.full{margin-top:14px}
+
+/* Previews */
+.preview-fallback{display:grid;place-items:center;gap:6px;color:#a0a7b5;font-size:10px;padding:16px;text-align:center}
+.text-preview{height:100%;width:100%;padding:14px 16px;overflow:hidden;background:white;text-align:left;position:relative;-webkit-mask-image:linear-gradient(#000 75%,transparent)}
+.markdown{font-size:10px;line-height:1.6;color:#4c566a}
+.markdown h2,.markdown h3,.markdown h4,.markdown h5,.markdown h6{font:700 12px Manrope;color:#263047;margin:0 0 6px}
+.markdown p{margin:0 0 8px}
+.markdown ul,.markdown ol{margin:0 0 8px;padding-left:18px}
+.markdown blockquote{margin:0 0 8px;padding-left:10px;border-left:3px solid #e2defa;color:#6e7789}
+.markdown code{background:#f3f4f8;border-radius:4px;padding:1px 4px}
+.markdown a{color:#6f63c8;text-decoration:underline}
+.markdown.large{font-size:13px;line-height:1.75;color:#354056;max-width:760px}
+.markdown.large h2{font-size:20px;margin:6px 0 12px}
+.markdown.large h3{font-size:16px;margin:14px 0 8px}
+.markdown.large p{margin:0 0 12px}
+.asset-detail-preview-stage.text{display:block;background:white;border:1px solid #eff0f4;padding:28px 32px;max-height:70vh;overflow:auto}
+.file-image.full{display:block;max-width:100%;max-height:620px;object-fit:contain}
+
+/* Sidebar workspace and job progress */
+.workspace{color:inherit}
+.workspace:hover{background:#18253c}
+.workspace-logo{width:32px;height:32px;border-radius:8px;overflow:hidden;background:white!important;padding:0!important;display:grid;place-items:center}
+.workspace-logo .file-image,.logo-box .file-image{width:100%;height:100%;object-fit:contain}
+.workspace-logo .preview-fallback{padding:0}
+.workspace-logo .preview-fallback span{display:none}
+.job-progress{display:inline-flex;align-items:center;font-size:10px;color:#7d8596;white-space:nowrap}
+td small{display:block;color:#a0a7b5;font-size:9px;margin-top:3px}
+td a b{color:#263047}
+
+/* Brand profile */
+.logo-field{display:flex;gap:16px;align-items:center;margin:18px 0}
+.logo-field b{font-size:10px;color:#4c566a}
+.logo-field .hint{margin:4px 0 8px}
+.logo-box{width:88px;height:88px;border:1px dashed #d9dce6;border-radius:12px;display:grid;place-items:center;overflow:hidden;color:#aaa4d8;background:#fafbfd;flex-shrink:0}
+.logo-box img{width:100%;height:100%;object-fit:contain}
+.logo-box .preview-fallback span{display:none}
+.colour-list{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 4px}
+.colour-chip{display:inline-flex;align-items:center;gap:7px;border:1px solid #e7e9ef;border-radius:20px;padding:5px 8px 5px 6px;font-size:10px;font-weight:600;color:#4c566a;background:white}
+.colour-chip i{width:16px;height:16px;border-radius:50%;border:1px solid #0000001a}
+.colour-chip button{border:0;background:transparent;color:#a0a7b5;cursor:pointer;padding:0;display:grid}
+.colour-add{display:inline-flex;align-items:center;gap:6px}
+.form .colour-add input{display:inline-block;margin:0;width:90px;padding:7px}
+.form .colour-add input[type=color]{width:34px;height:32px;padding:2px;cursor:pointer}
+
+/* Best practices */
+.practice-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:#7d8596}
+.spec-list p{font-size:10px;color:#657084;margin:4px 0}
+.spec-list b{color:#4c566a;margin-right:4px}
+.practice-history{display:flex;align-items:center;gap:8px;margin-top:12px}
+.practice-history select{border:1px solid #e4e7ee;border-radius:7px;padding:7px;font-size:10px;max-width:100%}
+.practice-history .text-button{color:#6f63c8;font-size:10px;font-weight:600;display:inline-flex;gap:5px;align-items:center}
+
+@media (max-width:900px){
+  .stepper{flex-wrap:wrap}
+  .stepper li{flex:1 1 45%}
+  .heading-actions{flex-wrap:wrap}
+}

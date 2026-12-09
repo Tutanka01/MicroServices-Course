@@ -1,60 +1,118 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Download, FileImage, FileVideo, RefreshCw, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
-import { useStore } from "../store.jsx";
+import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, Copy, Download, RefreshCw } from "lucide-react";
+import { getJob, retryFailedAssets } from "../api/campaigns.js";
+import { cachedFileBlob, saveBlob } from "../api/files.js";
+import { assetKindLabel, channelLabel, isJobActive, isJobFinished, taskStatus } from "../lib/labels.js";
+import { extensionFor, formatBytes, shortId } from "../lib/format.js";
+import { usePolling, useResource } from "../lib/hooks.js";
+import { EmptyState, ErrorNotice, Spinner } from "../components/Feedback.jsx";
+import FilePreview from "../components/FilePreview.jsx";
 import Status from "../components/Status.jsx";
 
-function formatDate(value) {
-  if (!value) return "Not provided";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
 export default function AssetDetails() {
-  const { campaignId, assetId } = useParams();
-  const { campaigns, retryAssets } = useStore();
-  const campaign = campaigns.find(c => c.id === campaignId);
-  const asset = campaign?.assets?.find(a => a.id === assetId);
+  const { campaignId, jobId, taskId } = useParams();
+  const jobRes = useResource((o) => getJob(campaignId, jobId, o), [campaignId, jobId]);
+  const job = jobRes.data;
+  const task = job?.tasks?.find((t) => t.taskId === taskId);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
 
-  if (!campaign || !asset) return <><Link className="back" to={campaign ? `/campaigns/${campaignId}` : "/campaigns"}><ArrowLeft size={13}/> Back</Link><div className="card empty">Asset not found. It may have been removed or is not part of this campaign.</div></>;
+  usePolling(async (o) => jobRes.setData(await getJob(campaignId, jobId, o)), { active: isJobActive(job), interval: 2500 });
 
-  const isVideo = asset.type === "video" || /\.(mp4|webm|mov)$/i.test(asset.name || "");
-  const Icon = isVideo ? FileVideo : FileImage;
-  const canPreview = Boolean(asset.url);
-  const created = asset.createdAt || asset.generatedAt;
+  const back = `/campaigns/${campaignId}?job=${encodeURIComponent(jobId)}`;
+  if (jobRes.loading && !job) return <Spinner label="Loading the asset…" />;
+  if (jobRes.error && !job) return <><Link className="back" to={back}><ArrowLeft size={13} /> Back to campaign</Link><ErrorNotice error={jobRes.error} onRetry={jobRes.reload} /></>;
+  if (!task) return <><Link className="back" to={back}><ArrowLeft size={13} /> Back to campaign</Link><div className="card"><EmptyState icon={AlertCircle} title="Asset not found">It is not part of this generation job.</EmptyState></div></>;
 
-  return <>
-    <Link className="back" to={`/campaigns/${campaign.id}`}><ArrowLeft size={13}/> Back to campaign</Link>
-    <div className="heading asset-detail-heading">
-      <div><p className="eyebrow">ASSET DETAILS · {asset.id}</p><h1>{asset.name || "Generated asset"}</h1><p className="sub"><Link to={`/campaigns/${campaign.id}`}>{campaign.name}</Link> · {campaign.id}</p></div>
-      <Status value={asset.status}/>
-    </div>
-    <div className="asset-detail-grid">
-      <section className="card asset-detail-preview">
-        <div className="asset-detail-preview-stage">
-          {canPreview && isVideo
-            ? <video src={asset.url} controls preload="metadata">Your browser does not support video playback.</video>
-            : canPreview && !isVideo
-              ? <img src={asset.url} alt={asset.name}/>
-              : <div className="asset-no-preview"><Icon size={42}/><b>Preview unavailable</b><span>{asset.status === "processing" ? "This asset is still being generated." : "No preview URL has been provided for this asset."}</span></div>}
-        </div>
-        <div className="asset-preview-actions">
-          {canPreview && <a className="primary" href={asset.url} download={asset.name || true} target="_blank" rel="noreferrer"><Download size={14}/> Download / open file</a>}
-          {asset.status === "failed" && <button className="secondary-button" onClick={()=>retryAssets(campaign.id,[asset.id])}><RefreshCw size={14}/> Retry generation</button>}
-        </div>
-      </section>
-      <aside className="card asset-metadata">
-        <h2>Asset information</h2>
-        <div className="metadata-item"><span>File name</span><b>{asset.name || "Not provided"}</b></div>
-        <div className="metadata-item"><span>Asset ID</span><b>{asset.id}</b></div>
-        <div className="metadata-item"><span>Type</span><b className="metadata-type"><Icon size={14}/>{isVideo ? "Video" : "Image"}</b></div>
-        <div className="metadata-item"><span>Status</span><Status value={asset.status}/></div>
-        <div className="metadata-item"><span>Format</span><b>{(asset.name || "").split(".").pop()?.toUpperCase() || "Unknown"}</b></div>
-        <div className="metadata-item"><span>Generated at</span><b>{formatDate(created)}</b></div>
-        {asset.error && <div className="asset-error-box"><AlertCircle size={15}/><div><b>Generation error</b><p>{asset.error}</p></div></div>}
-        {asset.status === "completed" && <div className="asset-success-box"><CheckCircle2 size={15}/> Asset generated successfully</div>}
-        {asset.status === "processing" && <div className="asset-processing-box"><Clock3 size={15}/> Generation is in progress</div>}
-        <p className="notification-note">Metadata shown here is limited to fields currently available in the frontend demo. The backend should provide the authoritative file reference, size, MIME type and timestamps.</p>
-      </aside>
-    </div>
-  </>;
+  const status = taskStatus(task.status);
+  const title = `${channelLabel(task.channel)} · ${assetKindLabel(task.assetKind)}`;
+  const output = task.outputs?.[0];
+  const isText = output && /^text\//.test(output.contentType);
+
+  async function download(file) {
+    setBusy("download");
+    setError(null);
+    try {
+      const blob = await cachedFileBlob(file.fileId);
+      const name = `${task.channel || "asset"}-${task.assetKind || "file"}`.toLowerCase().replace(/_/g, "-");
+      saveBlob(blob, `${name}.${extensionFor(file.contentType)}`);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function copyText() {
+    setError(null);
+    try {
+      const text = await (await cachedFileBlob(output.fileId)).text();
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setError(err.message ? err : "Copy failed: your browser refused clipboard access.");
+    }
+  }
+
+  async function retry() {
+    setBusy("retry");
+    setError(null);
+    try {
+      await retryFailedAssets(campaignId, jobId, [taskId]);
+      jobRes.setData(await getJob(campaignId, jobId));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <>
+      <Link className="back" to={back}><ArrowLeft size={13} /> Back to campaign</Link>
+      <div className="heading asset-detail-heading">
+        <div><p className="eyebrow">ASSET · {shortId(task.taskId)}</p><h1>{title}</h1><p className="sub">Generation job {shortId(jobId)}</p></div>
+        <Status label={status.label} tone={status.tone} pulse={task.status === "DISPATCHED"} />
+      </div>
+      <ErrorNotice error={error} />
+      <div className="asset-detail-grid">
+        <section className="card asset-detail-preview">
+          <div className={`asset-detail-preview-stage${isText ? " text" : ""}`}>
+            {task.status === "SUCCEEDED" && output ? (
+              <FilePreview fileId={output.fileId} contentType={output.contentType} alt={title} variant="full" />
+            ) : (
+              <div className="asset-no-preview">
+                {task.status === "FAILED" ? <AlertCircle size={42} /> : <Clock3 size={42} />}
+                <b>{task.status === "FAILED" ? "Generation failed" : "Not generated yet"}</b>
+                <span>{task.status === "FAILED" ? task.error?.message || "The worker reported an error." : "This page updates by itself when the asset is ready."}</span>
+              </div>
+            )}
+          </div>
+          <div className="asset-preview-actions">
+            {output && <button className="primary" onClick={() => download(output)} disabled={busy === "download"}><Download size={14} /> {busy === "download" ? "Downloading…" : "Download"}</button>}
+            {isText && <button className="secondary-button" onClick={copyText}><Copy size={14} /> {copied ? "Copied" : "Copy text"}</button>}
+            {task.status === "FAILED" && isJobFinished(job) && <button className="secondary-button" onClick={retry} disabled={busy === "retry"}><RefreshCw size={14} /> {busy === "retry" ? "Retrying…" : "Retry this asset"}</button>}
+            {task.status === "FAILED" && !isJobFinished(job) && <span className="hint">You can retry once the whole job has finished.</span>}
+          </div>
+        </section>
+        <aside className="card asset-metadata">
+          <h2>Asset information</h2>
+          <div className="metadata-item"><span>Channel</span><b>{channelLabel(task.channel)}</b></div>
+          <div className="metadata-item"><span>Asset</span><b>{assetKindLabel(task.assetKind)}</b></div>
+          <div className="metadata-item"><span>Type</span><b>{task.taskType === "MEDIA_GENERATION" ? "Media" : "Text"}</b></div>
+          <div className="metadata-item"><span>Status</span><Status label={status.label} tone={status.tone} /></div>
+          <div className="metadata-item"><span>Attempt</span><b>{task.attempt || "—"}{task.run > 1 ? ` (run ${task.run})` : ""}</b></div>
+          {(task.outputs || []).map((file) => (
+            <div className="metadata-item" key={file.fileId}><span>File</span><b>{file.contentType} · {formatBytes(file.sizeBytes)}</b></div>
+          ))}
+          {task.error && <div className="asset-error-box"><AlertCircle size={15} /><div><b>{task.error.code || "Generation error"}</b><p>{task.error.message}</p></div></div>}
+          {task.status === "SUCCEEDED" && <div className="asset-success-box"><CheckCircle2 size={15} /> Asset generated successfully</div>}
+          {(task.status === "PENDING" || task.status === "DISPATCHED") && <div className="asset-processing-box"><Clock3 size={15} /> Generation is in progress</div>}
+        </aside>
+      </div>
+    </>
+  );
 }
