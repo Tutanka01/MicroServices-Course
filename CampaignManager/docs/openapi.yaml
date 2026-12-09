@@ -537,6 +537,64 @@ paths:
               description: Seconds to wait.
               schema:
                 type: integer
+  /api/v1/campaigns/{campaign_id}/jobs:
+    get:
+      tags:
+      - jobs
+      summary: List the jobs of a campaign
+      description: 'The latest 50 jobs of the campaign, newest first, without their tasks. Get one with
+
+        GET /jobs/{jobId}.'
+      operationId: list_jobs_api_v1_campaigns__campaign_id__jobs_get
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobList'
+        '401':
+          description: 'INVALID_TOKEN: Missing, invalid or expired token.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INVALID_TOKEN
+                  message: Invalid or missing token.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'INSUFFICIENT_ROLE: The token has no marketing_user role.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_ROLE
+                  message: Insufficient role.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'RESOURCE_NOT_FOUND: Not found, or it belongs to another company.'
+          content:
+            application/json:
+              example:
+                error:
+                  code: RESOURCE_NOT_FOUND
+                  message: Campaign not found.
+                correlationId: c0ffee00
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/campaigns/{campaign_id}/jobs/{job_id}:
     get:
       tags:
@@ -936,18 +994,28 @@ components:
         status:
           type: string
           title: Status
+        createdAt:
+          type: string
+          format: date-time
+          title: Createdat
+        latestJob:
+          anyOf:
+          - $ref: '#/components/schemas/JobSummary'
+          - type: 'null'
       type: object
       required:
       - campaignId
       - name
       - channels
       - status
+      - createdAt
       title: CampaignOut
       examples:
       - campaignId: cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43
         channels:
         - LINKEDIN
         - WEB
+        createdAt: '2026-12-03T10:00:00Z'
         name: Spring launch
         status: CREATED
     Channel:
@@ -1016,6 +1084,17 @@ components:
       - jobId: job_8b1e4d27c6a94f3e8d05a7c2e91f6b30
         status: QUEUED
         statusUrl: /api/v1/campaigns/cmp_3f9c2a71d4e84b0f9a6e2c51b7d08e43/jobs/job_8b1e4d27c6a94f3e8d05a7c2e91f6b30
+    JobList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/JobSummary'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: JobList
     JobOut:
       properties:
         jobId:
@@ -1065,6 +1144,39 @@ components:
       - startedAt
       - finishedAt
       title: JobOut
+    JobSummary:
+      properties:
+        jobId:
+          type: string
+          title: Jobid
+        status:
+          type: string
+          title: Status
+        includeMedia:
+          type: boolean
+          title: Includemedia
+        progress:
+          $ref: '#/components/schemas/Progress'
+        createdAt:
+          type: string
+          format: date-time
+          title: Createdat
+        finishedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finishedat
+      type: object
+      required:
+      - jobId
+      - status
+      - includeMedia
+      - progress
+      - createdAt
+      - finishedAt
+      title: JobSummary
+      description: A job without its tasks, for lists.
     ManifestItem:
       properties:
         taskId:
@@ -1213,6 +1325,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TaskError'
           - type: 'null'
+        outputs:
+          items:
+            $ref: '#/components/schemas/TaskOutput'
+          type: array
+          title: Outputs
+          default: []
       type: object
       required:
       - taskId
@@ -1224,6 +1342,28 @@ components:
       - run
       - error
       title: TaskOut
+    TaskOutput:
+      properties:
+        fileId:
+          type: string
+          title: Fileid
+        kind:
+          type: string
+          title: Kind
+        contentType:
+          type: string
+          title: Contenttype
+        sizeBytes:
+          type: integer
+          title: Sizebytes
+      type: object
+      required:
+      - fileId
+      - kind
+      - contentType
+      - sizeBytes
+      title: TaskOutput
+      description: A file of a succeeded task. Download it with GET /api/v1/files/{fileId}/download.
   securitySchemes:
     bearerAuth:
       type: http

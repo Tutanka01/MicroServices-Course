@@ -85,3 +85,19 @@ jobs:
         run: |
           sha256sum --quiet -c "$RUNNER_TEMP/before.sha256"
           python scripts/check-dev-setup.py
+
+      # A checkout set up before HTTPS: the API URL of the frontend is http://localhost:8080 and
+      # .env lacks BRIGHTFIELD_HTTPS_PORT. A new run must replace the one and add the other.
+      - name: Make the files look like an older setup
+        shell: bash
+        run: |
+          printf 'VITE_API_BASE_URL=http://localhost:8080\n' >WebFrontEnd/.env
+          sed -i '/^BRIGHTFIELD_HTTPS_PORT=/d' .env
+
+      - name: Run the setup script on the older setup
+        shell: cmd
+        run: ${{ matrix.setup }}
+
+      - name: Check that it brought the files up to date
+        shell: bash
+        run: python scripts/check-dev-setup.py

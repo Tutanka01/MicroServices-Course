@@ -1,1 +1,9 @@
-export default function Status({value}){const label=value==="completed"?"Completed":value==="processing"?"Processing":value==="failed"?"Failed":value||"Pending";return <span className={`status ${value||"pending"}`}>{label}</span>}
+/** Status badge. tone: pending, processing, completed, warning, failed, info. */
+export default function Status({ label, tone = "pending", pulse = false }) {
+  return (
+    <span className={`status ${tone}${pulse ? " pulse" : ""}`}>
+      {pulse && <span className="status-dot" aria-hidden="true" />}
+      {label}
+    </span>
+  );
+}

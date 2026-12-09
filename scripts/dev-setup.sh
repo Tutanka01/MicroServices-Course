@@ -6,7 +6,8 @@
 #
 # On Windows: scripts\dev-setup.cmd (scripts/dev-setup.ps1 writes the same files; keep them in step).
 # Needs openssl and jq. Run it again at any time: it only creates what is missing (and a new
-# gateway certificate when the old one expires).
+# gateway certificate when the old one expires, a new API URL in WebFrontEnd/.env when the
+# old one is stale).
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -15,7 +16,17 @@ umask 077
 # 1. Root .env: File Service secrets (random) + the settings of .env.example.
 if [ -e .env ]; then
 	echo ".env already exists, keeping it"
+	# A file edited by hand may have no final newline: the next line appended would join it.
+	[ -z "$(tail -c 1 .env)" ] || echo >>.env
 	sh file-service/deploy/minio/gen-dev-env.sh .env >/dev/null # adds a missing token, if any
+	# Settings added to .env.example since .env was written: appended with their default value,
+	# so step 5 and scripts/check-dev-setup.py see them (compose has the same defaults).
+	sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env.example | while read -r name; do
+		if ! grep -q "^$name=" .env; then
+			grep "^$name=" .env.example >>.env
+			echo ".env: added $name from .env.example"
+		fi
+	done
 else
 	sh file-service/deploy/minio/gen-dev-env.sh .env >/dev/null
 	{
@@ -95,20 +106,37 @@ else
 fi
 
 # 5. Frontend: the API base URL is read when the image is built. Same origin as the web app:
-#    https://localhost, with the port only when it is not 443.
-if [ -e WebFrontEnd/.env ]; then
-	echo "WebFrontEnd/.env already exists, keeping it"
+#    https://localhost, with the port only when it is not 443. An empty value (same origin)
+#    works too. Any other value is left over from an older setup (http://localhost:8080
+#    before HTTPS, or another port): the built app would fail on every call, so it is
+#    replaced. The file holds no secret; its other lines are kept.
+port=$(sed -n 's/^BRIGHTFIELD_HTTPS_PORT=//p' .env | tail -n 1)
+case ${port:-443} in
+443) url=https://localhost ;;
+*) url=https://localhost:$port ;;
+esac
+fe_env=WebFrontEnd/.env
+if [ -e "$fe_env" ]; then
+	current=$(sed -n 's/^VITE_API_BASE_URL=//p' "$fe_env" | tail -n 1)
+	if [ -z "$current" ] || [ "$current" = "$url" ]; then
+		echo "$fe_env already exists, keeping it"
+	else
+		(
+			umask 022
+			{
+				grep -v '^VITE_API_BASE_URL=' "$fe_env" || true
+				echo "VITE_API_BASE_URL=$url"
+			} >"$work/frontend.env"
+		)
+		mv "$work/frontend.env" "$fe_env"
+		echo "$fe_env: VITE_API_BASE_URL was $current, now $url (rebuild web-frontend)"
+	fi
 else
-	port=$(sed -n 's/^BRIGHTFIELD_HTTPS_PORT=//p' .env | tail -n 1)
-	case ${port:-443} in
-	443) url=https://localhost ;;
-	*) url=https://localhost:$port ;;
-	esac
 	(
 		umask 022
-		echo "VITE_API_BASE_URL=$url" >WebFrontEnd/.env
+		echo "VITE_API_BASE_URL=$url" >"$fe_env"
 	)
-	echo "wrote WebFrontEnd/.env"
+	echo "wrote $fe_env"
 fi
 
 # 6. HTTPS certificate of the gateway: self-signed for localhost, valid 30 days, in

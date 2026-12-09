@@ -24,7 +24,7 @@ def test_the_committed_contract_matches_the_code() -> None:
 
 
 def test_every_public_route_has_a_summary_and_needs_a_token() -> None:
-    assert len(PUBLIC_OPERATIONS) == 9
+    assert len(PUBLIC_OPERATIONS) == 10
     for operation in PUBLIC_OPERATIONS:
         assert operation["summary"]
         assert operation["security"] == [{"bearerAuth": []}]

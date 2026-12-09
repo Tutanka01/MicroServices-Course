@@ -158,8 +158,9 @@ def check_gateway_certificate() -> None:
 def check_frontend(env: dict[str, str]) -> None:
     port = env.get("BRIGHTFIELD_HTTPS_PORT") or "443"
     expected = "https://localhost" if port == "443" else f"https://localhost:{port}"
-    if read_env(ROOT / "WebFrontEnd/.env").get("VITE_API_BASE_URL") != expected:
-        errors.append(f"WebFrontEnd/.env: VITE_API_BASE_URL is not {expected}")
+    # Empty is valid too: the app then calls its own origin, which the gateway also serves.
+    if read_env(ROOT / "WebFrontEnd/.env").get("VITE_API_BASE_URL", "") not in ("", expected):
+        errors.append(f"WebFrontEnd/.env: VITE_API_BASE_URL is neither {expected} nor empty")
 
 
 def main() -> int:

@@ -26,6 +26,7 @@ def _routes(campaign_id: str, job_id: str) -> list[tuple[str, str, dict]]:
         ("POST", f"/campaigns/{campaign_id}/brief", {"files": {"file": BRIEF}}),
         ("GET", f"/campaigns/{campaign_id}/analysis", {}),
         ("POST", f"/campaigns/{campaign_id}/generate", {"json": {"includeMedia": True}}),
+        ("GET", f"/campaigns/{campaign_id}/jobs", {}),
         ("GET", f"/campaigns/{campaign_id}/jobs/{job_id}", {}),
         ("POST", f"/campaigns/{campaign_id}/retry", {"json": {"jobId": job_id}}),
         ("GET", f"/campaigns/{campaign_id}/package", {}),

@@ -15,7 +15,8 @@ The whole platform runs on one machine with Docker Compose, behind one gateway. 
 first writes the local files that `docker-compose.yml` needs, all git-ignored: the root `.env`
 (random File Service secrets and broker passwords), the broker definitions with these
 passwords, the JWT key pair of the auth service and the env files of the services. It never
-overwrites a file that exists, so it can run again at any time. Details:
+overwrites a file that exists (it only adds settings missing from an older `.env` and replaces
+a stale API URL in `WebFrontEnd/.env`), so it can run again at any time. Details:
 [deploy/README.md](deploy/README.md).
 
 ### macOS and Linux
@@ -84,9 +85,9 @@ The first build takes a few minutes. The Bash scripts (`sh scripts/dev-setup.sh`
 | `running scripts is disabled on this system` | Use `scripts\dev-setup.cmd`, or the `powershell -ExecutionPolicy Bypass -File ...` line above: neither changes the machine policy. |
 | The setup script warns about CRLF line endings, or `minio-init` exits with `set: illegal option -` | The clone was made before `.gitattributes` existed, with `core.autocrlf=true`. Commit or stash your changes, then check the files out again: `git rm -r --cached -q .` followed by `git reset --hard`. |
 | `docker: command not found`, or `error during connect` | Docker Desktop is not installed or not started. |
-| `Bind for 127.0.0.1:443 failed: port is already allocated` | Another program uses port 443: set `BRIGHTFIELD_HTTPS_PORT=8443` in `.env` and `VITE_API_BASE_URL=https://localhost:8443` in `WebFrontEnd/.env`, then `docker compose up -d --build` again and open <https://localhost:8443>. Same for port 8080 with `BRIGHTFIELD_HTTP_PORT`. |
+| `Bind for 127.0.0.1:443 failed: port is already allocated` | Another program uses port 443: set `BRIGHTFIELD_HTTPS_PORT=8443` in `.env`, run the setup script again (it writes `https://localhost:8443` in `WebFrontEnd/.env`), then `docker compose up -d --build` again and open <https://localhost:8443>. Same for port 8080 with `BRIGHTFIELD_HTTP_PORT`. |
 | The browser warns that the connection is not private | Expected: the gateway uses a self-signed certificate for `localhost` (`api-gateway/certs/`, written by the setup script). Accept it once. |
-| The web app loads but every API call fails (mixed content) | `WebFrontEnd/.env` was written before the gateway used HTTPS and still says `http://localhost:8080`. Delete it, run the setup script again, then `docker compose up -d --build web-frontend`. |
+| The web app loads but every API call fails (mixed content) | `WebFrontEnd/.env` was written before the gateway used HTTPS and still says `http://localhost:8080`. Run the setup script again (it replaces that URL), then `docker compose up -d --build web-frontend`. |
 | `variable is not set ... run scripts/dev-setup.sh` | The setup script did not run from the root of this checkout, or failed: run `scripts\dev-setup.cmd` again and read its last line. |
 
 ### Then

@@ -7,7 +7,8 @@
     Writes the same files as scripts/dev-setup.sh, in the same formats, so a checkout set up on
     Windows works with the same docker-compose.yml. Every file written here is git-ignored.
     Values of secrets are never printed. Run it again at any time: it only creates what is
-    missing (the broker definitions are rebuilt at each run, like the sh script does).
+    missing (the broker definitions are rebuilt at each run, like the sh script does, and a
+    stale API URL in WebFrontEnd/.env is replaced).
 
     Needs only Windows PowerShell 5.1 (built into Windows 10/11) or PowerShell 7: no openssl,
     no jq. Files are written in UTF-8 without BOM, with LF line endings, since they are read
@@ -210,6 +211,17 @@ function Initialize-RootEnv {
             Add-TextLine $envFile "FS_DOWNLOAD_TOKEN_SECRET=$(Get-RandomHex 32)"
             Write-Step '.env: added FS_DOWNLOAD_TOKEN_SECRET (value not shown)'
         }
+        # Settings added to .env.example since .env was written: appended with their default
+        # value, so Initialize-FrontendEnv and check-dev-setup.py see them (compose has the
+        # same defaults).
+        foreach ($line in [IO.File]::ReadAllLines((Get-RepoPath '.env.example'))) {
+            if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_]*)=') { continue }
+            $name = $Matches[1]
+            if ($null -eq (Get-EnvValue $envFile $name)) {
+                Add-TextLine $envFile $line
+                Write-Step ".env: added $name from .env.example"
+            }
+        }
         return
     }
     $lines = @(
@@ -320,17 +332,27 @@ function Initialize-ServiceEnvs {
 
 function Initialize-FrontendEnv {
     # 5. Frontend: the API base URL is read when the image is built.
+    #    Same origin as the web app: https://localhost, with the port only when it is not 443.
     $target = Get-RepoPath 'WebFrontEnd/.env'
-    if (Test-Path -LiteralPath $target) {
-        Write-Step 'WebFrontEnd/.env already exists, keeping it'
-        return
-    }
-    # Same origin as the web app: https://localhost, with the port only when it is not 443.
     $port = Get-EnvValue (Get-RepoPath '.env') 'BRIGHTFIELD_HTTPS_PORT'
     $url = 'https://localhost'
     if (-not [string]::IsNullOrEmpty($port) -and $port -ne '443') { $url = "https://localhost:$port" }
-    Write-TextFile $target @("VITE_API_BASE_URL=$url")
-    Write-Step 'wrote WebFrontEnd/.env'
+    if (-not (Test-Path -LiteralPath $target)) {
+        Write-TextFile $target @("VITE_API_BASE_URL=$url")
+        Write-Step 'wrote WebFrontEnd/.env'
+        return
+    }
+    # An empty value (same origin) works too. Any other value is left over from an older setup
+    # (http://localhost:8080 before HTTPS, or another port): the built app would fail on every
+    # call, so it is replaced. The file holds no secret; its other lines are kept.
+    $current = Get-EnvValue $target 'VITE_API_BASE_URL'
+    if ([string]::IsNullOrEmpty($current) -or $current -ceq $url) {
+        Write-Step 'WebFrontEnd/.env already exists, keeping it'
+        return
+    }
+    $lines = @([IO.File]::ReadAllLines($target) | Where-Object { -not $_.StartsWith('VITE_API_BASE_URL=') })
+    Write-TextFile $target ($lines + "VITE_API_BASE_URL=$url")
+    Write-Step "WebFrontEnd/.env: VITE_API_BASE_URL was $current, now $url (rebuild web-frontend)"
 }
 
 function Initialize-GatewayCertificate {
