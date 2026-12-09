@@ -1,1 +1,19 @@
-import {Target,Users,Lightbulb,CheckCircle2} from "lucide-react";const items=[[Target,"Start with one clear objective","Choose the main outcome for each campaign so the message and call to action stay focused."],[Users,"Describe your audience","Include audience needs, context and interests rather than relying only on broad demographics."],[Lightbulb,"Keep the brand voice consistent","Provide tone, vocabulary and examples that help content feel recognizable across channels."],[CheckCircle2,"Review before publishing","Check facts, links, visual assets and channel requirements before using generated content."]];export default function BestPractices(){return <><div className="heading"><div><p className="eyebrow">GUIDANCE</p><h1>Best practices</h1><p className="sub">Practical guidance for creating clearer, more consistent campaigns.</p></div></div><div className="practice-grid">{items.map(([I,t,d],n)=><article className="card practice" key={t}><span>0{n+1}</span><I size={24}/><h2>{t}</h2><p>{d}</p></article>)}</div><p className="note">These are starter guidelines for the frontend prototype. Final guidance will come from the Best Practices service.</p></>}
+import { useEffect, useState } from "react";
+import { getAllBestPractices } from "../api/bestPractices";
+
+export default function BestPractices() {
+  const [guidelines, setGuidelines] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    getAllBestPractices().then(data => { if (active) setGuidelines(data); })
+      .catch(err => { if (active) setError(err.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  return <><div className="heading"><div><p className="eyebrow">GUIDANCE</p><h1>Best practices</h1><p className="sub">Published channel guidelines from the Best Practices service.</p></div></div>
+    {loading && <p>Loading channel guidelines…</p>}{error && <p className="form-error">{error}</p>}
+    <div className="practice-grid">{Object.entries(guidelines).map(([channel, data]) => <article className="card practice" key={channel}><span>{channel}</span><h2>{channel.charAt(0) + channel.slice(1).toLowerCase()}</h2><p><b>Version:</b> {data.version} {data.active ? "· Active" : "· Archived"}</p>{data.changeNote && <p>{data.changeNote}</p>}<ul>{(data.rules || []).map((rule, i) => <li key={i}>{rule}</li>)}</ul>{data.formatSpecifications && <><h3>Format specifications</h3>{Object.entries(data.formatSpecifications).map(([format, spec]) => <p key={format}><b>{format}:</b> {Object.entries(spec).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>)}</>}</article>)}</div>
+  </>;
+}
