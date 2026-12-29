@@ -1,45 +1,43 @@
-# Media Generation Worker — integration contract (implementation draft)
+# Media Generation Worker: integration contract
 
-## Confirmed scope from Lalo
-- One IMAGE (PNG) asset per channel: LINKEDIN, INSTAGRAM, TIKTOK, WEB.
-- VIDEO is out of current scope. The worker rejects non-IMAGE tasks.
-- A job has 8 text + 4 image assets (the text assets are owned by other components).
-- Watchdog is per attempt: starts on `campaign.task.started`; ends on `campaign.task.succeeded` or `campaign.task.failed`. `IMAGE_TASK_TIMEOUT_S` is independent of `TIME_SCALE`.
-- Frontend must call the gateway with same-origin relative `/api/v1/...` URLs; gateway keeps that prefix.
+## Scope
+- One IMAGE (PNG) asset per task, for the channels LINKEDIN, INSTAGRAM, TIKTOK and WEB.
+- No video: a non-IMAGE task is rejected.
+- Simulated provider only.
+
+## RabbitMQ
+The message broker owns the topology and the permissions; the worker declares nothing.
+
+| Direction | Destination | Content |
+|---|---|---|
+| consumes | queue `campaign.media` | `campaign.media.task`, manual ACK, prefetch 1 |
+| publishes | fanout exchange `campaign.results` (empty routing key) | `campaign.task.started`, `campaign.task.succeeded`, `campaign.task.failed` |
+| publishes | headers exchange `campaign.retry` | the same task with `attempt + 1` and the header `retry-delay` |
+
+Publishes are mandatory and confirmed. The delivery is ACKed only after the result or the retry is confirmed. A malformed message is rejected without requeue, so the queue dead-letters it.
 
 ## Worker lifecycle
-1. Consume JSON from `campaign.media` with manual ACK.
-2. Validate common envelope, run, channel, IMAGE kind and PNG format.
-3. Publish `campaign.task.started` to `campaign.results` and begin the per-attempt timer immediately after the publish is confirmed.
-4. Generate PNG, upload it to File Service, then publish `campaign.task.succeeded` with `output.fileId`, `output.contentType`, and `output.sizeBytes`.
-5. On failure publish `campaign.task.failed`; when retryable and attempts remain, republish an incremented attempt to the configured retry queue.
-6. ACK the original delivery only after the event/retry publish is confirmed. Malformed messages are rejected without requeue and rely on Alfredo's DLQ binding.
+1. Validate the envelope, `run`, channel, IMAGE kind, PNG format and prompt.
+2. Publish `campaign.task.started`.
+3. Generate the PNG and upload it to the File Service.
+4. Publish `campaign.task.succeeded` with `assets[0]`: `fileId`, `kind`, `contentType`, `sizeBytes`.
 
-**Event naming note:** this package uses `campaign.task.started`, `campaign.task.succeeded`, and `campaign.task.failed` based on Lalo's wording. Campaign Manager/Alfredo must confirm exact messageType strings, routing key, and whether lifecycle events share `campaign.results`.
+The `messageId` of an event is derived from `taskId`, `run`, `attempt` and the event type, so a redelivery produces the same id.
 
-## File Service (Mohamed)
-- POST `/internal/v1/files`, raw bytes body (not multipart).
-- Sends `Content-Type`, `Content-Length`, `X-Content-SHA256`; max 100 MiB.
-- Accepts 200 (idempotent existing `(taskId, run)`) and 201 (new file).
-- Copies `fileId`, `contentType`, `sizeBytes` into success output.
-- PNG only is sent by this worker.
-- **Not confirmed in Mohamed's message:** whether `taskId` and `run` are query parameters, headers, or body metadata; response's exact `fileId` field; internal auth. Current code uses configurable query params and optional bearer token as provisional choices. Confirm before integration.
+## Failures and retries
+- Four attempts in total; the delays before attempts 2, 3 and 4 are 10 s, 60 s and 300 s.
+- Retried: timeouts, File Service network errors and 408, 409, 429, 5xx answers, and a `started` or `succeeded` event that RabbitMQ did not accept.
+- An intermediate failure publishes no `failed` event.
+- A terminal failure publishes `campaign.task.failed` with `error.code` (`PROVIDER_TIMEOUT` or `MEDIA_TASK_FAILED`), a fixed user-safe `error.message`, `retryable` and `retriesExhausted`. Details are in the worker logs only.
+- If the retry or the `failed` event cannot be published, the original delivery is requeued.
 
-## Timing — what can and cannot be stated
-- The watchdog setting defaults to 600 seconds per IMAGE attempt, matching the value Lalo proposed. This is a ceiling, not a measured real provider duration.
-- Demo provider is local deterministic Pillow PNG rendering. It has no network provider timeout and is not an AI image-generation provider. Demo timeout settings are configured as 5 seconds for provider and 10 seconds for File Service, but actual maximum wall-clock duration must be measured in the integrated environment.
-- Production provider is not selected/implemented. `IMAGE_PROVIDER_TIMEOUT_S=120` is a configurable placeholder budget, not a verified provider SLA. With a 30-second File Service request timeout, configured blocking-operation budgets sum to 150 seconds, excluding overhead. Do not report this as a proven maximum until a real adapter enforces its timeout and tests are run.
-- Retry delays (10/60/300 seconds) occur between attempts, not inside one attempt's watchdog window. They are not added to `IMAGE_TASK_TIMEOUT_S`.
+## File Service
+- `POST /internal/v1/files`, raw bytes body (not multipart).
+- Query parameters: `companyId`, `kind=asset`, `campaignId`, `taskId`, `run`.
+- Headers: `Content-Type: image/png`, `Content-Length`, `X-Content-SHA256`; max 100 MiB.
+- 201 is a new file; 200 returns the existing file of the same `(companyId, taskId, run, kind)`, so a retry creates no duplicate.
+- The answer gives `fileId`, `contentType` and `sizeBytes`.
+- No authentication on the internal network (`FILE_SERVICE_TOKEN` stays empty).
 
-## RabbitMQ dependencies (Alfredo)
-Alfredo must provision `campaign.media`, `campaign.results`, retry queues and bindings, DLQ policy, credentials and permissions. Worker intentionally does not declare topology. Confirm routing key and queue TTL/DLX behavior.
-
-## Gateway / frontend (Lalo)
-This archive contains the worker only. Frontend API calls must use relative same-origin `/api/v1/...` paths. Package download endpoint proposed by Campaign Manager: `GET /api/v1/campaigns/{id}/package` with optional `?jobId=...`; request the expiring link on click. Browser must never call internal File Service routes.
-
-## Known limits before production
-- No real AI provider adapter yet; simulated provider only.
-- No video generation or duration validation (VIDEO explicitly out of current scope).
-- No real RabbitMQ/File Service end-to-end integration tested here.
-- Idempotency at File Service is relied on for repeated `(taskId, run)` uploads; worker-level persistent deduplication is not included.
-- Exact task/result schema, lifecycle event types and routing must be approved by Campaign Manager/Alfredo.
+## Timing
+`IMAGE_TASK_TIMEOUT_S` (600 s by default) covers one attempt, generation and upload included; retry delays are not part of it. It is checked after each step, it does not interrupt a running one.

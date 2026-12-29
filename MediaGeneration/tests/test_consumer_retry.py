@@ -4,7 +4,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pika
+
 from src.messaging.consumer import MediaWorker
+from src.services.file_service import FileServiceError
+from src.services.media_provider import GeneratedAsset
 
 
 def sample(attempt=1):
@@ -113,6 +117,64 @@ class ConsumerRetryTests(unittest.TestCase):
         self.assertNotIn("nextAttempt", failure)
 
         self.channel.basic_ack.assert_called_once_with(delivery_tag=123)
+
+
+class ConsumerFailureTests(unittest.TestCase):
+
+    def setUp(self):
+        self.channel = Mock()
+        self.publisher = Mock()
+        self.provider = Mock()
+        self.provider.generate.return_value = GeneratedAsset(b"png", "image/png", "a.png")
+        self.file_client = Mock()
+        self.file_client.upload.return_value = {"fileId": "f1", "contentType": "image/png", "sizeBytes": 3}
+        self.worker = MediaWorker(self.channel, self.provider, self.file_client, self.publisher)
+        self.method = SimpleNamespace(delivery_tag=123)
+
+    def deliver(self, body):
+        with self.assertLogs("src.messaging.consumer") as logs:
+            self.worker.on_message(self.channel, self.method, None, body)
+        return logs
+
+    def events(self):
+        return [call.args[0] for call in self.publisher.publish_event.call_args_list]
+
+    def test_failed_event_never_carries_exception_text(self):
+        secret = "http://file-service:8080/internal/v1/files: stack trace"
+        self.file_client.upload.side_effect = FileServiceError(secret, False)
+
+        logs = self.deliver(json.dumps(sample()).encode())
+
+        error = self.events()[-1]["error"]
+        self.assertEqual(error["code"], "MEDIA_TASK_FAILED")
+        self.assertEqual(error["message"], "The image could not be generated or saved.")
+        self.assertIn(secret, "".join(logs.output))
+        self.assertEqual(logs.records[0].taskId, "task-1")
+
+    def test_unpublishable_started_event_is_retried_not_failed(self):
+        self.publisher.publish_event.side_effect = pika.exceptions.NackError([])
+
+        self.deliver(json.dumps(sample()).encode())
+
+        self.assertEqual(self.publisher.publish_retry.call_args.args[1], "10s")
+        self.assertEqual(len(self.events()), 1)  # no campaign.task.failed
+        self.provider.generate.assert_not_called()
+        self.channel.basic_ack.assert_called_once_with(delivery_tag=123)
+
+    def test_unpublishable_success_event_is_retried_not_failed(self):
+        self.publisher.publish_event.side_effect = [None, pika.exceptions.UnroutableError([])]
+
+        self.deliver(json.dumps(sample()).encode())
+
+        self.publisher.publish_retry.assert_called_once()
+        self.assertEqual(len(self.events()), 2)
+
+    def test_unparsable_bodies_are_dead_lettered(self):
+        for body in (b"not json", b"\xff", b'{"run": ' + b"1" * 5000 + b"}", b"[" * 100000):
+            with self.subTest(body=body[:10]):
+                self.channel.reset_mock()
+                self.deliver(body)
+                self.channel.basic_nack.assert_called_once_with(delivery_tag=123, requeue=False)
 
 
 if __name__ == "__main__":

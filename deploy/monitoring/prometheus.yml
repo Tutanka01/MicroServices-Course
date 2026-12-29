@@ -1,0 +1,26 @@
+# Prometheus for the optional `monitoring` compose profile (local dev and demo).
+global:
+  scrape_interval: 10s
+
+# DNS type A returns one address per container, so every replica is scraped.
+# All targets are on the `backend` network; the path is /metrics unless set.
+scrape_configs:
+  - job_name: campaign-manager
+    dns_sd_configs: [{ names: [campaign-manager], type: A, port: 8080 }]
+  - job_name: file-service
+    dns_sd_configs: [{ names: [file-service], type: A, port: 8080 }]
+  - job_name: generation-worker
+    dns_sd_configs: [{ names: [generation-worker], type: A, port: 8080 }]
+  - job_name: auth-company
+    dns_sd_configs: [{ names: [auth-company], type: A, port: 8080 }]
+  - job_name: best-practices
+    dns_sd_configs: [{ names: [best-practices], type: A, port: 8080 }]
+  # Traefik, on its internal `metrics` entrypoint.
+  - job_name: gateway
+    dns_sd_configs: [{ names: [gateway], type: A, port: 8082 }]
+  # Queue depths only (names start with rabbitmq_detailed_); /metrics has no per-queue values.
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+    dns_sd_configs: [{ names: [rabbitmq], type: A, port: 15692 }]

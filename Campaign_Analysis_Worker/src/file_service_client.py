@@ -7,21 +7,16 @@ Nothing is written back to the File Service by the Campaign Analysis Worker.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
 import structlog
 
+from src.brief_text import extract_text
+from src.errors import NonRetryableTaskError
+
 logger = structlog.get_logger(__name__)
-
-
-class NonRetryableTaskError(Exception):
-    """Domain or validation error that should fail immediately without retrying."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 class FileServiceClient:
@@ -49,7 +44,7 @@ class FileServiceClient:
         job_id: str | None = None,
         task_id: str | None = None,
     ) -> dict[str, Any]:
-        """Download raw brief content via GET /internal/v1/files/{id}/content?companyId=..."""
+        """Download the brief via GET /internal/v1/files/{id}/content and return its text."""
         endpoint = f"/internal/v1/files/{brief_file_id}/content"
         log = logger.bind(
             job_id=job_id,
@@ -90,8 +85,9 @@ class FileServiceClient:
             log.error("file_service_brief_fetch_failed", error=str(exc))
             raise
 
-        content_type = response.headers.get("content-type", "text/plain")
-        text_content = response.content.decode("utf-8", errors="replace")
+        content_type = response.headers.get("content-type", "")
+        # Parsing is CPU-bound: keep the event loop (AMQP heartbeat) free.
+        text_content = await asyncio.to_thread(extract_text, response.content, content_type)
 
         log.info(
             "file_service_brief_fetch_succeeded",

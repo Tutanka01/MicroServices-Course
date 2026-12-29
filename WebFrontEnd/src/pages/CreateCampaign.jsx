@@ -46,10 +46,10 @@ export default function CreateCampaign() {
       setStep("Uploading the brief…");
       await uploadBrief(campaign.campaignId, file);
       if (autoGenerate) requestAutoGenerate(campaign.campaignId, { includeMedia });
-      navigate(`/campaigns/${campaign.campaignId}`, { replace: true });
+      navigate(`/campaigns/${campaign.campaignId}`, { replace: true, state: { includeMedia } });
     } catch (err) {
       // The campaign exists: continue on its page, where the brief can be sent again.
-      navigate(`/campaigns/${campaign.campaignId}`, { replace: true, state: { briefError: err.message } });
+      navigate(`/campaigns/${campaign.campaignId}`, { replace: true, state: { includeMedia, briefError: err.message } });
     }
   }
 

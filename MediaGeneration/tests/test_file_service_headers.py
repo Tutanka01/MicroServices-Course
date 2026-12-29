@@ -2,7 +2,7 @@ import hashlib
 import unittest
 from unittest.mock import Mock
 
-from src.services.file_service import FileServiceClient
+from src.services.file_service import FileServiceClient, FileServiceError
 
 
 class FileServiceTests(unittest.TestCase):
@@ -59,6 +59,20 @@ class FileServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(out["fileId"], "f1")
+
+    def test_only_temporary_statuses_are_retryable(self):
+        for status, retryable in ((409, True), (429, True), (503, True), (400, False), (413, False)):
+            with self.subTest(status=status):
+                session = Mock()
+                session.post.return_value = Mock(status_code=status, text="nope")
+
+                with self.assertRaises(FileServiceError) as caught:
+                    FileServiceClient(session).upload(
+                        content=b"abc", content_type="image/png",
+                        task_id="t1", campaign_id="c1", company_id="co1", run="1",
+                    )
+
+                self.assertEqual(caught.exception.retryable, retryable)
 
 
 if __name__ == "__main__":

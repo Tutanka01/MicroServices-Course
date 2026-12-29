@@ -79,7 +79,8 @@ class FileServiceClient:
                 True,
             ) from exc
 
-        if response.status_code >= 500 or response.status_code in (408, 429):
+        # 409: the same (taskId, run) upload is still in progress.
+        if response.status_code >= 500 or response.status_code in (408, 409, 429):
             raise FileServiceError(
                 f"Temporary File Service error {response.status_code}",
                 True,

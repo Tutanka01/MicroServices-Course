@@ -18,7 +18,7 @@ FALLBACK_SUMMARY = "Campaign brief received; no readable text could be extracted
 
 
 def readable_text(content: str) -> str:
-    """Keep printable text only (binary briefs such as PDF arrive decoded as UTF-8 with errors)."""
+    """Drop the Markdown marks and other symbols (the worker has already extracted the text)."""
     words = re.findall(r"[A-Za-z0-9À-ÿ'’,.;:!?%€$()-]+", content)
     return " ".join(word for word in words if len(word) < 40)
 

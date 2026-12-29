@@ -1,13 +1,64 @@
-# MicroServices-Course
+# Brightfield Content Studio
 
-This is the ReadME of the Microservices project.
-Done by :
+A marketing team gives a campaign brief; the platform analyses it, writes the texts and draws the
+images of each channel (LinkedIn, Instagram, TikTok, Web) following the brand profile and the
+best practices of the channel, then delivers everything as one ZIP. Microservices course project,
+by:
 
 - Mohamad El Akhal El Bouzidi
 - Ana Fernanda Salinas Escalera
 - Eduardo Rios Gomez
 - Jose Alfredo Vazquez Rosiles
 - Laila Benassim
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user([Browser]) -->|HTTPS| gw[API gateway<br/>Traefik]
+    gw --> web[Web frontend<br/>React]
+    gw --> auth[Auth & company<br/>FastAPI]
+    gw --> bp[Best practices<br/>FastAPI]
+    gw --> cm[Campaign manager<br/>FastAPI, 2 replicas]
+    gw --> fs[File service<br/>Go, 2 replicas]
+    fs --> minio[(MinIO)]
+    cm <-->|tasks, results| mq{{RabbitMQ}}
+    mq <--> aw[Analysis worker<br/>Python]
+    mq <--> gen[Generation worker<br/>Go]
+    mq <--> mw[Media worker<br/>Python]
+    aw --> llm[LLM API<br/>simulated]
+```
+
+1. The user signs up, completes the brand profile, creates a campaign and uploads a brief (PDF,
+   DOCX, PPTX, TXT or MD). The campaign manager stores it in the file service and queues its analysis.
+2. The **analysis worker** extracts the text of the brief and summarises it.
+3. The user starts a generation job: one task per asset. The **generation worker** writes the texts,
+   the **media worker** draws one image per channel. Both store their files in the file service.
+4. When every asset is finished, the generation worker builds the ZIP and its manifest. A failed
+   asset does not block the others, and can be retried.
+
+The campaign manager alone owns the state of the jobs; workers only read tasks and publish
+results. A task that fails for a temporary reason is retried after 10 s, 60 s and 300 s, then reported as failed.
+Each service has its own database, and only the file service reaches the object storage.
+
+| Folder | Service |
+|---|---|
+| [`api-gateway/`](api-gateway/README.md) | Single entry point: HTTPS, rate limits, correlation IDs |
+| [`auth-service/`](auth-service/readme) | Accounts, JWT, companies and brand profiles |
+| [`best-practices/`](best-practices/README.md) | Versioned guidelines of each channel, poller of public sources |
+| [`CampaignManager/`](CampaignManager/README.md) | Campaigns, briefs, generation jobs, packages |
+| [`Campaign_Analysis_Worker/`](Campaign_Analysis_Worker/README.md) | Brief text extraction and analysis |
+| [`campaign-generation-worker/`](campaign-generation-worker/README.md) | Texts and ZIP packages |
+| [`MediaGeneration/`](MediaGeneration/README.md) | Images |
+| [`file-service/`](file-service/README.md) | Upload, download and expiry of every file |
+| [`WebFrontEnd/`](WebFrontEnd/README.md) | Web app |
+| [`message-broker/`](message-broker/readme) | RabbitMQ queues, users and permissions |
+| [`deploy/`](deploy/README.md) | Running everything together, monitoring |
+
+**The AI is simulated by default**, so the platform runs offline, for free, with repeatable
+results: the analysis comes from `deploy/llm-api/`, texts from templates and images from a local
+drawing. Texts can use OpenAI: set `GW_LLM_PROVIDER=openai`, `OPENAI_API_KEY` and
+`GW_OPENAI_MODEL` in `campaign-generation-worker/.env.generation-worker`.
 
 ## Running the platform
 
@@ -93,6 +144,10 @@ The first build takes a few minutes. The Bash scripts (`sh scripts/dev-setup.sh`
 ### Then
 
 Open <https://localhost> (frontend and public API; accept the self-signed certificate once).
-RabbitMQ management:
-<http://localhost:15672>. Stop with `docker compose down` (keeps the data), or
+RabbitMQ management: <http://localhost:15672>. Check the whole flow with `sh scripts/e2e.sh`.
+
+Dashboards are optional: `docker compose --profile monitoring up -d` also starts Prometheus and
+Grafana, on <http://localhost:3001>.
+
+Stop with `docker compose down` (keeps the data), or
 `docker compose down -v` to delete the volumes.

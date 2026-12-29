@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
+import sys
+from pathlib import Path
 
 import structlog
 
@@ -30,15 +33,21 @@ def configure_logging() -> None:
     )
 
 
+async def beat(path: Path, interval_seconds: float = 5.0) -> None:
+    """Touch the heartbeat file while the event loop is alive (read by the Docker HEALTHCHECK)."""
+    while True:
+        path.touch()
+        await asyncio.sleep(interval_seconds)
+
+
 async def run() -> None:
     """Start the AMQP consumer and keep running until a termination signal is received."""
     configure_logging()
     logger = structlog.get_logger(__name__)
 
-    rabbitmq_url = os.getenv(
-        "RABBITMQ_URL",
-        "amqp://analysis-worker:analysis-worker-pass@localhost:5672/",
-    )
+    rabbitmq_url = os.getenv("RABBITMQ_URL")
+    if not rabbitmq_url:
+        sys.exit("RABBITMQ_URL is not set (amqp://user:password@host:5672/).")
     llm_service_url = os.getenv("LLM_SERVICE_URL", "http://llm-api:8080")
     llm_endpoint = os.getenv("LLM_ANALYSIS_ENDPOINT", "/api/v1/analyze")
     llm_timeout_seconds = float(os.getenv("LLM_TIMEOUT_SECONDS", "180"))
@@ -75,11 +84,15 @@ async def run() -> None:
         file_service_url=file_service_url,
     )
     await consumer.start()
+    heartbeat = asyncio.create_task(beat(Path(os.getenv("HEARTBEAT_FILE", "/tmp/heartbeat"))))
 
     try:
         await stop_event.wait()
     finally:
         logger.info("worker_shutting_down")
+        heartbeat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat
         await consumer.close()
         await file_service_client.close()
         llm_client.close()

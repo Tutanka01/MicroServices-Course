@@ -21,14 +21,12 @@ class Settings:
     retry_exchange: str = os.getenv("RETRY_EXCHANGE", "campaign.retry")
     retry_routing_key: str = os.getenv("RETRY_ROUTING_KEY", "campaign.media")
     retry_delays: tuple = ("10s", "60s", "300s")
-    file_service_base_url: str = os.getenv("FILE_SERVICE_BASE_URL", "http://localhost:8000").rstrip("/")
+    file_service_base_url: str = os.getenv("FILE_SERVICE_BASE_URL", "http://localhost:8080").rstrip("/")
     file_service_upload_path: str = os.getenv("FILE_SERVICE_UPLOAD_PATH", "/internal/v1/files")
     file_service_token: str = os.getenv("FILE_SERVICE_TOKEN", "")
     file_service_timeout: float = _float("FILE_SERVICE_TIMEOUT_SECONDS", 30)
     max_file_size: int = _int("FILE_SERVICE_MAX_SIZE_BYTES", 100 * 1024 * 1024)
-    task_id_param: str = os.getenv("FILE_SERVICE_TASK_ID_PARAM", "taskId")
-    run_param: str = os.getenv("FILE_SERVICE_RUN_PARAM", "run")
-    # Lalo specifies four total attempts: initial attempt 1 + three retries.
+    # Four total attempts: initial attempt 1 + three retries.
     max_attempt: int = _int("MAX_ATTEMPT", 4)
     image_watchdog_seconds: float = _float("IMAGE_TASK_TIMEOUT_S", 600)
     provider_timeout_seconds: float = _float("IMAGE_PROVIDER_TIMEOUT_S", 120)
@@ -38,6 +36,7 @@ class Settings:
     provider_mode: str = os.getenv("PROVIDER_MODE", "simulated").lower()
     image_width: int = _int("SIMULATED_IMAGE_WIDTH", 1024)
     image_height: int = _int("SIMULATED_IMAGE_HEIGHT", 1024)
+    heartbeat_file: str = os.getenv("HEARTBEAT_FILE", "/tmp/heartbeat")
 
     @property
     def active_file_timeout(self):

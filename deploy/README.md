@@ -40,8 +40,9 @@ metrics and `X-Correlation-ID` (see [api-gateway/README.md](../api-gateway/READM
   missing from an older `.env`. Then `docker compose up -d --build`.
 - Metrics (`:8082/metrics`) stay on the `backend` network, for Prometheus only.
 
-Check the whole flow with `sh scripts/e2e.sh`: it registers a new account and runs one campaign,
-from the brief to the ZIP download, through the gateway only. CI runs it on every push and pull
+Check the whole flow with `sh scripts/e2e.sh`: it registers a new account, uploads a
+brief in each format (and a scanned PDF, which must be refused), and runs one campaign with
+images up to the ZIP download, through the gateway only. CI runs it on every push and pull
 request to `main` (`.github/workflows/e2e.yml`).
 
 Stop with `docker compose down` (keeps the data), or `docker compose down -v` to delete the
@@ -61,12 +62,24 @@ volumes (databases, MinIO, broker state).
 | analysis-worker | 1 | none | this file |
 | llm-api (stand-in) | 1 | none | `deploy/llm-api/` |
 | mock-sources | 1 | none | `best-practices/mock_sources/` |
-| media-worker | off (`--profile media`) | none | this file |
+| media-worker | 1 | none | this file |
 | web-frontend | 1 | everything else (`/`) | this file |
 | autoheal | 1 | none | this file |
+| prometheus, grafana | off (`--profile monitoring`) | Grafana on 127.0.0.1:3001 | `deploy/monitoring/` |
 
 `/internal/*`, `/health/*` and `/metrics` are never routed: they are reachable on the
 `backend` network only. MinIO is on the `data` network, which has no access to the outside.
+
+## Monitoring
+
+```sh
+docker compose --profile monitoring up -d
+```
+
+Then open <http://localhost:3001> (`BRIGHTFIELD_GRAFANA_PORT` in `.env`): one dashboard with the
+health of the services, traffic and latency at the gateway, jobs, tasks and queues. It is
+read-only and needs no login, and is reachable from this machine only. Prometheus itself is not
+published. The analysis and media workers expose no metrics: follow them through their queues.
 
 ## Broker passwords
 

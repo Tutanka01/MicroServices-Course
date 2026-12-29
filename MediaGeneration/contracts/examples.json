@@ -3,11 +3,12 @@
     "messageId": "msg-001",
     "messageType": "campaign.media.task",
     "schemaVersion": "1.0",
+    "taskType": "MEDIA_GENERATION",
     "jobId": "job-001",
     "taskId": "task-media-linkedin-001",
     "campaignId": "campaign-001",
     "companyId": "company-001",
-    "attempt": 0,
+    "attempt": 1,
     "correlationId": "corr-001",
     "run": 1,
     "channel": "LINKEDIN",
@@ -15,68 +16,72 @@
     "input": {
       "prompt": "A professional visual introducing a sustainable industrial technology solution",
       "format": "png",
-      "analysis": {
-        "summary": "Focus on energy efficiency and industrial innovation"
-      },
       "brandProfileVersion": "v3",
-      "guidelineVersion": "linkedin-v2"
+      "guidelineVersion": "linkedin-v2",
+      "analysis": {
+        "summary": "Focus on energy efficiency and industrial innovation",
+        "keyMessages": [
+          "Cut energy costs"
+        ]
+      }
     }
   },
   "taskStarted": {
-    "messageId": "event-001",
+    "messageId": "534bf4b87e5d5037a2d2374cc5cadb0a",
     "messageType": "campaign.task.started",
     "schemaVersion": "1.0",
     "jobId": "job-001",
     "taskId": "task-media-linkedin-001",
     "campaignId": "campaign-001",
     "companyId": "company-001",
-    "attempt": 0,
-    "correlationId": "corr-001",
+    "taskType": "MEDIA_GENERATION",
     "run": 1,
-    "status": "STARTED",
-    "taskType": "MEDIA",
-    "assetKind": "IMAGE",
-    "channel": "LINKEDIN"
+    "attempt": 1,
+    "correlationId": "corr-001",
+    "occurredAt": "2026-01-15T09:00:00.000Z"
   },
   "taskSucceeded": {
-    "messageId": "event-002",
+    "messageId": "d68375c03fbd52c5ad20784d14d28c12",
     "messageType": "campaign.task.succeeded",
     "schemaVersion": "1.0",
     "jobId": "job-001",
     "taskId": "task-media-linkedin-001",
     "campaignId": "campaign-001",
     "companyId": "company-001",
-    "attempt": 0,
-    "correlationId": "corr-001",
+    "taskType": "MEDIA_GENERATION",
     "run": 1,
-    "status": "SUCCEEDED",
-    "output": {
-      "fileId": "file-123",
-      "contentType": "image/png",
-      "sizeBytes": 10818,
-      "assetKind": "IMAGE",
-      "channel": "LINKEDIN"
-    },
+    "attempt": 1,
+    "correlationId": "corr-001",
+    "occurredAt": "2026-01-15T09:00:00.000Z",
+    "assets": [
+      {
+        "fileId": "file-123",
+        "kind": "IMAGE",
+        "contentType": "image/png",
+        "sizeBytes": 10818
+      }
+    ],
     "error": null
   },
   "taskFailed": {
-    "messageId": "event-003",
+    "messageId": "690b9ed4ea895cd1aa0cde62c005a01b",
     "messageType": "campaign.task.failed",
     "schemaVersion": "1.0",
     "jobId": "job-001",
     "taskId": "task-media-linkedin-001",
     "campaignId": "campaign-001",
     "companyId": "company-001",
-    "attempt": 0,
-    "correlationId": "corr-001",
+    "taskType": "MEDIA_GENERATION",
     "run": 1,
-    "status": "FAILED",
-    "output": null,
+    "attempt": 1,
+    "correlationId": "corr-001",
+    "occurredAt": "2026-01-15T09:00:00.000Z",
+    "assets": [],
     "error": {
       "code": "PROVIDER_TIMEOUT",
-      "message": "Image provider exceeded configured timeout",
-      "retryable": true
-    },
-    "nextAttempt": 1
+      "message": "Image generation took too long.",
+      "retryable": true,
+      "retriesExhausted": true
+    }
   }
 }
