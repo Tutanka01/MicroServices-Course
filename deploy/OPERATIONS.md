@@ -67,7 +67,7 @@ Keep one `best-practices` (its poller must run once) and one gateway, RabbitMQ a
 | 401 on every request after a login | the services do not have the same key pair | recreate them, see [JWT keys](#change-a-secret) |
 | 503 on an upload or a generation | RabbitMQ or MinIO is down, or a queue is full | `docker compose ps`, then the queue list; the client can try again after `Retry-After` |
 | 500 or 502 on many large uploads at once | `/tmp` of campaign-manager (512 MB per replica, about 25 briefs of 20 MB) is full | send fewer at a time, or raise the `tmpfs` size in `CampaignManager/deploy/compose.campaign-manager.yml` |
-| Texts end as failed while a queue is long | the time in the queue counts in `TEXT_TASK_TIMEOUT_S` | add generation workers, or raise it in `CampaignManager/.env.campaign-manager` and run `docker compose up -d` |
+| Assets end as failed (`TASK_TIMEOUT`) while a queue is very long | they waited more than `QUEUE_TIMEOUT_S` (3 h) | add workers, or raise it in `CampaignManager/.env.campaign-manager` and run `docker compose up -d` |
 | A job is `PARTIALLY_SUCCEEDED` | some assets failed | retry the failed assets in the web app once the cause is gone |
 | Messages in `campaign.dead-letter` | tasks that failed for good | nothing is lost for the user, who sees the failure; look for the task id in the worker logs |
 | The browser refuses the certificate | it expired (30 days) | `sh scripts/dev-setup.sh`, then `docker compose restart gateway` |

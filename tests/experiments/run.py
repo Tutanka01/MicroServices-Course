@@ -1,12 +1,13 @@
 """Runs the validation experiments of the architecture document (section 6) on the running stack.
 
-    python3 tests/experiments/run.py e1 e2a e2b e2u e3 e4 e5 e6 e7 e8      # any subset, one JSON each
+    python3 tests/experiments/run.py e1 e2a e2b e2m e2u e3 e4 e5 e6 e7 e8      # any subset, one JSON each
 
 Needs the stack started with the demo timings (deploy/README.md, "Demo timings"), docker, openssl
 and python3, no package. See tests/experiments/README.md. Results go to tests/experiments/results/.
 """
 
 import base64
+import io
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -167,7 +169,9 @@ def load_users(count=50):
 def e2a():
     """50 briefs in 10 minutes from one company, each with a full generation, and 50 virtual users."""
     briefs, window = int(os.environ.get("BRIEFS", "50")), int(os.environ.get("WINDOW_S", "600"))
-    users, burst, brief = load_users(), Company("Trade show"), bf.pptx_brief(5)
+    # One company may upload 60 briefs per hour (BR6): spread a larger burst over several companies.
+    users, brief = load_users(), bf.pptx_brief(5)
+    bursts = [Company(f"Trade show {k + 1}") for k in range((briefs + 49) // 50)]
     clean_queue()
     dead_before = bf.queue_depths()["campaign.dead-letter"]
     load, samples, jobs, stop = {}, [], [], threading.Event()
@@ -184,14 +188,15 @@ def e2a():
     def one(i):
         time.sleep(max(0, start + i * window / briefs - time.time()))
         entry = {"i": i}
+        company = bursts[i % len(bursts)]
         try:
-            campaign = burst.campaign(f"Brief {i}")
-            status, _, _, entry["uploadS"] = burst.upload(campaign, brief)
+            campaign = company.campaign(f"Brief {i}")
+            status, _, _, entry["uploadS"] = company.upload(campaign, brief)
             entry["upload"] = status
-            entry["analysis"] = burst.wait_analysis(campaign)
-            job = burst.launch(campaign)
+            entry["analysis"] = company.wait_analysis(campaign)
+            job = company.launch(campaign)
             jobs.append(entry)
-            state = burst.wait_job(campaign, job, timeout=900, every=2)
+            state = company.wait_job(campaign, job, timeout=900, every=2)
             entry.update(finished=time.time() - start, status=state["status"], jobS=seconds(state),
                          waitS=seconds(state, "createdAt", "startedAt"))
         except Exception as error:  # a lost brief is a result, not a crash of the experiment
@@ -244,8 +249,8 @@ def e2u():
 
 def e2b():
     """P5: the same burst of 50 text jobs (400 texts) with 1, 3 and 5 generation workers.
-    TEXT_TASK_TIMEOUT_S must be the production value: with the 40 s of the demo, the watchdog fails
-    the texts that are still waiting for their turn."""
+    The texts wait much longer than TEXT_TASK_TIMEOUT_S (40 s in the demo): this also checks that
+    the watchdog does not count the time in the queue."""
     clean_queue()
     manager = bf.inspect(bf.replicas("campaign-manager")[0], "{{range .Config.Env}}{{println .}}{{end}}")
     task_timeout = int(re.search(r"^TEXT_TASK_TIMEOUT_S=(\d+)", manager, re.M)[1])
@@ -268,6 +273,43 @@ def e2b():
         print(workers, ends[-1], round(time.time() - start), flush=True)
     bf.scale("generation-worker", 3)
     save("e2b", {"taskTimeoutS": task_timeout, "bursts": results})
+
+
+def e2m():
+    """Short and long jobs together, at two load levels, with 1 and 3 generation workers. Short: one
+    channel, texts only. Long: four channels with images."""
+    clean_queue()
+    companies, series = [Company(f"Mixed {i}") for i in range(6)], []
+    kinds = {"short": {"channels": bf.CHANNELS[:1]}, "long": {"channels": bf.CHANNELS}}
+    campaigns = [{kind: c.ready_campaign(**options) for kind, options in kinds.items()} for c in companies]
+    for workers in (1, 3):
+        bf.scale("generation-worker", workers)
+        for level, each in (("low", 1), ("high", 5)):  # jobs per company: at most 5 run at once (BR6)
+            for company in companies:
+                company.login()
+            since = time.time()
+            plan = [(c, i, "short" if (i + n) % 2 else "long") for n in range(each) for i, c in enumerate(companies)]
+            with ThreadPoolExecutor(6) as pool:
+                jobs = list(pool.map(lambda p: p[0].launch(campaigns[p[1]][p[2]], media=p[2] == "long"), plan))
+            states = [c.wait_job(campaigns[i][kind], job, timeout=1200) for (c, i, kind), job in zip(plan, jobs)]
+            started = {}
+            for line in bf.worker_logs(since):
+                if line.get("event") == "task_started":
+                    started.setdefault(line["taskId"], iso(line["timestamp"]))
+            waits = [started[task["taskId"]] - iso(state["startedAt"]) for state in states for task in state["tasks"]
+                     if task["taskType"] == "TEXT_GENERATION"]
+            took = {kind: [seconds(s) for s, p in zip(states, plan) if p[2] == kind] for kind in kinds}
+            makespan = max(iso(s["finishedAt"]) for s in states) - min(iso(s["createdAt"]) for s in states)
+            series.append({
+                "level": level, "workers": workers, "jobs": len(jobs), "texts": len(waits),
+                "short": len(took["short"]), "long": len(took["long"]),
+                "succeeded": sum(s["status"] == "SUCCEEDED" for s in states), "makespanS": round(makespan, 1),
+                "jobsPerMinute": round(60 * len(jobs) / makespan, 1),
+                "waitP50S": median(waits), "waitP95S": round(percentile(waits, 95), 2),
+                **{f"{kind}P50S": median(v) for kind, v in took.items()},
+                **{f"{kind}P95S": round(percentile(v, 95), 2) for kind, v in took.items()}})
+    bf.scale("generation-worker", 3)
+    save("e2m", {"series": series})
 
 
 # --- E3: a process crashes ----------------------------------------------------------------------------
@@ -411,7 +453,32 @@ def e5():
         compose("start", "analysis-worker")
     analysed = sum(d.wait_analysis(k) == "ANALYSED" for k in accepted)
     save("e5", {"runs": runs, "saturation": {"codes": codes, "retryAfterS": retry_after,
-                                              "accepted": len(accepted), "analysedAfterwards": analysed}})
+                                              "accepted": len(accepted), "analysedAfterwards": analysed},
+                "invalid": invalid_brief()})
+
+
+def invalid_brief():
+    """A PPTX without text passes the upload check and fails in the worker, while other work goes on."""
+    user, content = Company("Invalid brief"), io.BytesIO()
+    with zipfile.ZipFile(content, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+    ready, bad, others = user.ready_campaign(), user.campaign("Invalid"), [user.campaign(f"Valid {i}") for i in range(5)]
+    dead, since = bf.queue_depths()["campaign.dead-letter"], time.time()
+    job = user.launch(ready)
+    status, _, data, _ = user.upload(bad, content.getvalue())
+    assert status == 202, status
+    brief = json.loads(data)["briefId"]
+    for campaign in others:
+        assert user.upload(campaign, bf.pptx_brief(0.05))[0] == 202
+    user.wait_analysis(bad)
+    analysis = expect(200, "GET", f"/api/v1/campaigns/{bad}/analysis", user.token)
+    analysed = sum(user.wait_analysis(c) == "ANALYSED" for c in others)
+    finished = user.wait_job(ready, job)["status"]
+    events = [line["event"] for line in bf.worker_logs(since, "analysis-worker") if line.get("task_id") == brief]
+    return {"analysisStatus": analysis["status"], "error": analysis["error"],
+            "taskStarts": events.count("task_received"), "retries": events.count("task_scheduled_for_retry"),
+            "deadLettered": bf.queue_depths()["campaign.dead-letter"] - dead,
+            "otherBriefs": len(others), "otherBriefsAnalysed": analysed, "otherJob": finished}
 
 
 # --- E6: security and isolation, E7: secrets and encryption --------------------------------------------------
@@ -544,6 +611,6 @@ def e8():
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["e1", "e2u", "e3", "e4", "e5", "e6", "e7", "e8", "e2b", "e2a"]:
+    for name in sys.argv[1:] or ["e1", "e2u", "e3", "e4", "e5", "e6", "e7", "e8", "e2b", "e2m", "e2a"]:
         print(f"== {name}", flush=True)
         globals()[name]()

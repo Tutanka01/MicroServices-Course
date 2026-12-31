@@ -1,7 +1,8 @@
 """Results of generation and packaging tasks, and file compensation.
 
 Only a result of the task's current run moves it, and only while the task is not final:
-- started: records the attempt the worker is on (the watchdog times each attempt);
+- started: records the attempt the worker is on (the watchdog times each attempt from here, so
+  the time a task waits in the queue does not count);
 - succeeded: SUCCEEDED with its output file ids; the first asset also dates the job's first
   asset, and a packaging success gives the job its package file;
 - failed: FAILED with the worker's code and user-safe message.
@@ -86,8 +87,10 @@ class TaskResults:
 
         now = utcnow()
         if event.message_type == STARTED:
-            if event.attempt > task.attempt:
-                task.attempt = event.attempt
+            # The claim already wrote attempt 1, so the first start is seen by its date instead.
+            first_start = task.last_update_at == task.dispatched_at
+            if event.attempt > task.attempt or first_start:
+                task.attempt = max(task.attempt, event.attempt)
                 task.last_update_at = now  # the watchdog times this attempt from here
             return None
         if event.message_type == SUCCEEDED and event.assets:

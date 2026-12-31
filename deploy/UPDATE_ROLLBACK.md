@@ -69,8 +69,8 @@ update or a rollback of the whole platform, which uses the `:dev` images.
 are replaced with `docker compose up -d --no-deps <service>` and stop answering for a few seconds.
 
 **What to expect:** experiment E8 (`tests/experiments/run.py e8`) did this three times in each direction on
-campaign-manager. A step took 24 s, all 24 jobs succeeded, and 12 of 1944 API calls failed (502 or 504): the
-gateway can still send a call to a replica that is stopping.
+campaign-manager. A step took 24 s, all 24 jobs succeeded and none of the 1845 API calls failed. Two took 4 s:
+the gateway first waits 2 s for a replica that is gone, then tries another one.
 
 ## What can go back
 

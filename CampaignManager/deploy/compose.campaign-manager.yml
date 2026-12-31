@@ -61,7 +61,10 @@ services:
       traefik.http.routers.campaign-manager.rule: PathPrefix(`/api/v1/campaigns`)
       # Gateway middlewares (api-gateway/traefik/dynamic/middlewares.yml): 20 requests/s per
       # token, burst 40 (every route here needs one), and 413 at the edge over 21 MiB.
-      traefik.http.routers.campaign-manager.middlewares: rate-limit-user@file,body-limit@file
+      traefik.http.routers.campaign-manager.middlewares: rate-limit-user@file,body-limit@file,campaign-manager-retry
+      # Only when the replica could not be reached (it stops or died). A request that was already
+      # sent is never replayed, so a POST cannot run twice.
+      traefik.http.middlewares.campaign-manager-retry.retry.attempts: "3"
       traefik.http.services.campaign-manager.loadbalancer.server.port: "8080"
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.path: /health/ready
       traefik.http.services.campaign-manager.loadbalancer.healthcheck.interval: 5s

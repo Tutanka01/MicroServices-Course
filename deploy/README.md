@@ -18,7 +18,7 @@ after step 2 and run step 2 again.
 # 1. Get the submitted version (its tag is on the first page of the architecture document)
 git clone https://github.com/Tutanka01/MicroServices-Course.git
 cd MicroServices-Course
-git checkout <tag>
+git checkout v1.0-final
 
 # 2. Configure: .env, broker passwords, JWT and TLS keys, env files (keeps existing ones)
 sh scripts/dev-setup.sh

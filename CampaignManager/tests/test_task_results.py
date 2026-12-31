@@ -1,10 +1,11 @@
 import asyncio
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
 from app.core.errors import NotFoundError, ServiceUnavailableError
-from app.db.models import Campaign, Job, Task
+from app.db.models import Campaign, Job, Task, utcnow
 from app.messaging.consumer import ResultConsumer
 from app.services import task_service
 from app.services.task_service import TASK_TYPES, TaskResults
@@ -126,6 +127,15 @@ def test_started_records_each_new_attempt_only() -> None:
     assert tasks["t_text"].status == "DISPATCHED"
     assert tasks["t_text"].attempt == 3
     assert tasks["t_text"].last_update_at is not None
+
+
+def test_the_first_start_is_dated_even_though_the_claim_wrote_attempt_1() -> None:
+    claimed = utcnow() - timedelta(seconds=500)
+    tasks, _, _ = _run(_started(1), text={"dispatched_at": claimed, "last_update_at": claimed})
+
+    text = tasks["t_text"]
+    assert (text.attempt, text.dispatched_at) == (1, claimed)
+    assert text.last_update_at > claimed  # the wait in the queue is over
 
 
 def test_a_late_success_never_overrides_a_failure_and_its_files_are_deleted() -> None:

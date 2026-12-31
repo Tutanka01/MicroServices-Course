@@ -97,8 +97,9 @@ Every setting is an environment variable (or a line in `.env`). `.env.example` l
 | `IDEMPOTENCY_KEY_TTL_HOURS` | `24` | How long an `Idempotency-Key` is remembered |
 | `MAINTENANCE_INTERVAL_S` | `3600` | Cleanup of expired keys, upload events and processed messages |
 | `WATCHDOG_INTERVAL_S` | `60` | How often tasks and analyses with no answer are checked |
-| `TEXT_TASK_TIMEOUT_S` | `960` | Per attempt, for text, packaging and brief analysis |
-| `IMAGE_TASK_TIMEOUT_S` | `600` | Per attempt, for images |
+| `TEXT_TASK_TIMEOUT_S` | `960` | Per attempt once a worker started it, for text and packaging |
+| `IMAGE_TASK_TIMEOUT_S` | `600` | Per attempt once a worker started it, for images |
+| `QUEUE_TIMEOUT_S` | `10800` | Longest wait in a queue before a task counts as lost; also the limit of a brief analysis |
 
 Demo timings: `WATCHDOG_INTERVAL_S=5` and `TEXT_TASK_TIMEOUT_S=40`, only with `message-broker/definitions.demo.json`.
 

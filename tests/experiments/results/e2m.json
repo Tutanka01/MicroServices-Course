@@ -1,0 +1,72 @@
+{
+  "series": [
+    {
+      "level": "low",
+      "workers": 1,
+      "jobs": 6,
+      "texts": 30,
+      "short": 3,
+      "long": 3,
+      "succeeded": 6,
+      "makespanS": 58.4,
+      "jobsPerMinute": 6.2,
+      "waitP50S": 25.78,
+      "waitP95S": 53.69,
+      "shortP50S": 37.32,
+      "longP50S": 34.32,
+      "shortP95S": 58.43,
+      "longP95S": 55.42
+    },
+    {
+      "level": "high",
+      "workers": 1,
+      "jobs": 30,
+      "texts": 150,
+      "short": 15,
+      "long": 15,
+      "succeeded": 30,
+      "makespanS": 304.1,
+      "jobsPerMinute": 5.9,
+      "waitP50S": 158.69,
+      "waitP95S": 287.15,
+      "shortP50S": 195.38,
+      "longP50S": 154.14,
+      "shortP95S": 288.98,
+      "longP95S": 304.09
+    },
+    {
+      "level": "low",
+      "workers": 3,
+      "jobs": 6,
+      "texts": 30,
+      "short": 3,
+      "long": 3,
+      "succeeded": 6,
+      "makespanS": 20.2,
+      "jobsPerMinute": 17.8,
+      "waitP50S": 7.8,
+      "waitP95S": 15.17,
+      "shortP50S": 18.17,
+      "longP50S": 12.15,
+      "shortP95S": 20.2,
+      "longP95S": 16.16
+    },
+    {
+      "level": "high",
+      "workers": 3,
+      "jobs": 30,
+      "texts": 150,
+      "short": 15,
+      "long": 15,
+      "succeeded": 30,
+      "makespanS": 105.0,
+      "jobsPerMinute": 17.1,
+      "waitP50S": 50.08,
+      "waitP95S": 97.29,
+      "shortP50S": 60.68,
+      "longP50S": 53.58,
+      "shortP95S": 104.9,
+      "longP95S": 103.94
+    }
+  ]
+}

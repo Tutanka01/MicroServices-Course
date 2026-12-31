@@ -21,7 +21,8 @@ does not use the default exchange.
   version, tokens, LLM calls); it never holds prompts, brief content or generated text.
 - `schemaVersion` matches `^1\.[0-9]+$`: any 1.x is accepted.
 - `run` is echoed unchanged in every result; drop results whose `run` is older than the current one.
-- `task.started` is published at **each attempt**. The text watchdog counts from the last one (960 s real, 40 s demo).
+- `task.started` is published at **each attempt**. The text watchdog counts from the last one (960 s real, 40 s demo);
+  the time before the first one is not counted.
 - Result `messageId`s are deterministic: a result published again after a crash has the same `messageId` and the same
   `occurredAt`. Deduplicate on `messageId`.
 - `error.message` is a constant, user-safe text per `error.code`; technical details stay in the worker's logs.

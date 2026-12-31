@@ -286,7 +286,8 @@ generation call and one repair call that each take up to 180 s, plus three inter
 375 s. The deadline only cuts an attempt that is stuck elsewhere. The R4 figures above do not change: when the
 provider hangs, the call times out after 180 s and there is no repair call.
 
-The campaign-manager's watchdog counts from the last `task.started`, attempt by attempt. It must cover one attempt
+The campaign-manager's watchdog counts from the last `task.started`, attempt by attempt (the wait in the
+queue before the first one has its own limit, `QUEUE_TIMEOUT_S`, 3 h). It must cover one attempt
 plus the longest retry delay: 10 min + 5 min, so **16 min** for text tasks (agreed). In the demo, the deadline is
 30 s and not 10 s, because internal HTTP timeouts are not scaled (§5.6). The demo watchdog is therefore set
 directly, to 40 s, instead of being 16 min ÷ 60. On the campaign-manager side this is the variable
