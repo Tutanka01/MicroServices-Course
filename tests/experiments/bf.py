@@ -131,6 +131,10 @@ class Company:
         campaign = self.campaign(channels=channels)
         for _ in range(5):
             status, _, data, _ = self.upload(campaign, content or pptx_brief(0.05))
+            if status in (502, 504):  # the gateway chose a replica that was just stopped (E8)
+                print(f"brief of {campaign}: {status} from the gateway, sent again", flush=True)
+                time.sleep(1)
+                continue
             if status != 202:
                 raise RuntimeError(f"upload: {status} {data[:200]!r}")
             if self.wait_analysis(campaign, timeout=15) == "ANALYSED":

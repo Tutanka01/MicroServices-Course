@@ -26,3 +26,17 @@ python3 tests/experiments/run.py e2b       # 1, 3 and 5 workers, about 20 minute
 
 It needs Docker, `openssl` and Python 3, no package. E3, E4, E5 and E8 crash or replace containers of
 this stack: never run them on a stack that people use.
+
+On Docker Desktop for Windows, set `PYTHONUTF8=1` and `K6_NETWORK=container:<gateway container>`: k6 cannot
+reach the published port through `--network host` there.
+
+## E2u before and after the fix of the uploads
+
+| File | Code | Host |
+|---|---|---|
+| `e2uBefore.json` | before | Apple M5 Pro |
+| `e2uBeforeHost2.json` (one run) | before | AMD Ryzen 7 5700U, Windows 11 |
+| `e2u.json` | after | AMD Ryzen 7 5700U, Windows 11 |
+| `e2uInNetwork.json` | after, client inside the Docker network | AMD Ryzen 7 5700U, Windows 11 |
+
+The other result files were measured before the fix, on the Apple M5 Pro.
