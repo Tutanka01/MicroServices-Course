@@ -235,3 +235,37 @@ def test_broker_down_is_503_and_records_nothing(app: FastAPI, broker: FakeBroker
     assert campaign["status"] == "CREATED"
     assert _count(app, "briefs") == 0
     assert _count(app, "upload_events") == 0  # the user can upload again at no cost
+
+
+def test_the_brief_is_stored_before_its_analysis_is_requested(app: FastAPI) -> None:
+    """A fast worker answers before the upload returns: its result must find the brief."""
+    broker = FakeBroker()
+    exchange = broker.channel.default_exchange
+    publish, stored = exchange.publish, []
+
+    async def spy(*args, **kwargs):
+        stored.append(_count(app, "briefs"))  # another connection: sees committed rows only
+        return await publish(*args, **kwargs)
+
+    exchange.publish = spy
+    with TestClient(app) as client:
+        campaign_id = _start(client, app, FakeFiles(), broker)
+        response = _upload(client, campaign_id)
+
+    assert response.status_code == 202
+    assert stored == [1]
+
+
+def test_broker_down_keeps_the_previous_brief(app: FastAPI) -> None:
+    with TestClient(app) as client:
+        campaign_id = _start(client, app, FakeFiles())
+        first = _upload(client, campaign_id).json()["briefId"]
+        app.state.broker = FakeBroker(ready=False)
+        response = _upload(client, campaign_id)
+        analysis = client.get(f"/api/v1/campaigns/{campaign_id}/analysis", headers=_auth()).json()
+        campaign = client.get(f"/api/v1/campaigns/{campaign_id}", headers=_auth()).json()
+
+    assert response.status_code == 503
+    assert analysis["briefId"] == first
+    assert campaign["status"] == "BRIEF_UPLOADED"
+    assert _count(app, "upload_events") == 1

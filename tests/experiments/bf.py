@@ -36,7 +36,7 @@ def http_call(method, path, token=None, body=None, headers=None, timeout=60):
     if isinstance(body, dict):
         body, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
     start = time.perf_counter()
-    connection = http.client.HTTPSConnection("localhost", PORT, context=TLS, timeout=timeout)
+    connection = http.client.HTTPSConnection("127.0.0.1", PORT, context=TLS, timeout=timeout)
     try:
         try:
             connection.request(method, path, body, headers)
@@ -126,7 +126,8 @@ class Company:
 
     def ready_campaign(self, content=None, channels=CHANNELS):
         """A campaign whose brief is analysed: only the generation is left to launch. A brief whose
-        analysis got lost (see the race in the report) is sent again, like a user would."""
+        analysis got lost is sent again, like a user would, and reported: only campaign-manager v1.0
+        (E8) can still lose one, since later versions store the brief before they request it."""
         campaign = self.campaign(channels=channels)
         for _ in range(5):
             status, _, data, _ = self.upload(campaign, content or pptx_brief(0.05))
@@ -134,6 +135,7 @@ class Company:
                 raise RuntimeError(f"upload: {status} {data[:200]!r}")
             if self.wait_analysis(campaign, timeout=15) == "ANALYSED":
                 return campaign
+            print(f"brief of {campaign} not analysed: sent again", flush=True)
         raise RuntimeError("the brief was not analysed")
 
     def generate(self, campaign, media=True):

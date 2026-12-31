@@ -114,7 +114,7 @@ def k6(duration, users, out):
         (work / "load_mixed.js").write_text((Path(__file__).parent / "load_mixed.js").read_text())
         os.chmod(work, 0o777)
         subprocess.run(
-            ["docker", "run", "--rm", "--network", "host", "-v", f"{work}:/w", "-e", "USERS=/w/users.json",
+            ["docker", "run", "--rm", "--network", os.environ.get("K6_NETWORK", "host"), "-v", f"{work}:/w", "-e", "USERS=/w/users.json",
              "-e", f"BASE=https://localhost:{bf.PORT}", "-e", f"DURATION={duration}", "grafana/k6", "run", "-q",
              "--summary-export", "/w/summary.json", "--out", "json=/w/points.json", "/w/load_mixed.js"],
             check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -490,7 +490,7 @@ def e6():
 
 def e7():
     import http.client
-    connection = http.client.HTTPConnection("localhost", bf.HTTP_PORT, timeout=10)
+    connection = http.client.HTTPConnection("127.0.0.1", bf.HTTP_PORT, timeout=10)
     connection.request("GET", "/api/v1/campaigns")
     answer = connection.getresponse()
     script = ('export MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@minio:9000"; '
