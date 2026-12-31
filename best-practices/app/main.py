@@ -34,7 +34,11 @@ from app.models import (
 )
 from app.observability import VERSIONS_PUBLISHED, add_observability, log_event, setup_logging
 from app.poller import poll_forever
+from app.responses import errors, without_422
 from app.seed import seed_initial_guidelines
+
+# Every route with a JWT can answer these (503: the public key cannot be read)
+TOKEN_ERRORS = {"INVALID_TOKEN": 401, "INSUFFICIENT_ROLE": 403, "SERVICE_UNAVAILABLE": 503}
 
 # A version is "v" followed by a number that does not start with 0: v1, v2, v10...
 VERSION_PATTERN = r"^v[1-9][0-9]*$"
@@ -72,6 +76,7 @@ app = FastAPI(
 )
 register_error_handlers(app)
 add_observability(app)
+without_422(app)
 
 
 @app.get("/health/live", tags=["operations"])
@@ -80,7 +85,7 @@ def health_live() -> dict:
     return {"status": "UP"}
 
 
-@app.get("/health/ready", tags=["operations"])
+@app.get("/health/ready", tags=["operations"], responses={503: {"description": "The database is not available."}})
 def health_ready() -> JSONResponse:
     """Readiness check: 200 only when the database can be read and written, else 503."""
     settings = load_settings()
@@ -91,7 +96,7 @@ def health_ready() -> JSONResponse:
     )
 
 
-@app.get("/metrics", tags=["operations"], dependencies=[Depends(internal_only)])
+@app.get("/metrics", include_in_schema=False, dependencies=[Depends(internal_only)])
 def metrics() -> Response:
     """Prometheus metrics (requests, times, poller checks...). Read by Prometheus on the backend network."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
@@ -125,13 +130,19 @@ def to_guideline_response(row) -> GuidelineResponse:
     tags=["guidelines"],
     response_model_exclude_none=True,
     dependencies=[Depends(require_roles(MARKETING_USER, PLATFORM_ADMIN))],
+    responses=errors(VALIDATION_ERROR=400, RESOURCE_NOT_FOUND=404, **TOKEN_ERRORS),
 )
 def read_guideline(channel: Channel, version: VersionQuery = None) -> GuidelineResponse:
     """Return the active guidelines of a channel, or a pinned version (for users, with a JWT)."""
     return find_guideline(channel, version)
 
 
-@app.get("/internal/v1/guidelines", tags=["internal"], dependencies=[Depends(internal_only)])
+@app.get(
+    "/internal/v1/guidelines",
+    tags=["internal"],
+    dependencies=[Depends(internal_only)],
+    responses=errors(RESOURCE_NOT_FOUND=404),
+)
 def list_active_versions() -> list[ActiveVersion]:
     """The active version of every channel. The campaign-manager pins them when a job starts (BR5)."""
     settings = load_settings()
@@ -144,6 +155,7 @@ def list_active_versions() -> list[ActiveVersion]:
     tags=["internal"],
     response_model_exclude_none=True,
     dependencies=[Depends(internal_only)],
+    responses=errors(VALIDATION_ERROR=400, RESOURCE_NOT_FOUND=404),
 )
 def read_guideline_internal(channel: Channel, version: VersionQuery = None) -> GuidelineResponse:
     """Same answer as the public route, for the workers (no user JWT, backend network only)."""
@@ -154,6 +166,7 @@ def read_guideline_internal(channel: Channel, version: VersionQuery = None) -> G
     "/api/v1/guidelines/{channel}/versions",
     tags=["guidelines"],
     dependencies=[Depends(require_roles(MARKETING_USER, PLATFORM_ADMIN))],
+    responses=errors(VALIDATION_ERROR=400, **TOKEN_ERRORS),
 )
 def read_version_history(channel: Channel) -> list[VersionSummary]:
     """All the versions of a channel, newest first."""
@@ -169,7 +182,12 @@ def read_version_history(channel: Channel) -> list[VersionSummary]:
     ]
 
 
-@app.put("/api/v1/admin/guidelines/{channel}", tags=["admin"], response_model_exclude_none=True)
+@app.put(
+    "/api/v1/admin/guidelines/{channel}",
+    tags=["admin"],
+    response_model_exclude_none=True,
+    responses=errors(VALIDATION_ERROR=400, **TOKEN_ERRORS),
+)
 def publish_guideline(
     channel: Channel,
     body: GuidelinePublish,
@@ -196,6 +214,7 @@ def publish_guideline(
     tags=["admin"],
     response_model_exclude_none=True,
     dependencies=[Depends(require_roles(PLATFORM_ADMIN))],
+    responses=errors(VALIDATION_ERROR=400, **TOKEN_ERRORS),
 )
 def read_detected_changes(status: ChangeStatus | None = None) -> list[DetectedChange]:
     """Changes the poller found in the public sources, newest first (platform_admin only)."""

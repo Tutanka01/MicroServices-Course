@@ -44,7 +44,7 @@ Each service has its own database, and only the file service reaches the object 
 | Folder | Service |
 |---|---|
 | [`api-gateway/`](api-gateway/README.md) | Single entry point: HTTPS, rate limits, correlation IDs |
-| [`auth-service/`](auth-service/readme) | Accounts, JWT, companies and brand profiles |
+| [`auth-service/`](auth-service/README.md) | Accounts, JWT, companies and brand profiles |
 | [`best-practices/`](best-practices/README.md) | Versioned guidelines of each channel, poller of public sources |
 | [`CampaignManager/`](CampaignManager/README.md) | Campaigns, briefs, generation jobs, packages |
 | [`Campaign_Analysis_Worker/`](Campaign_Analysis_Worker/README.md) | Brief text extraction and analysis |
@@ -54,6 +54,18 @@ Each service has its own database, and only the file service reaches the object 
 | [`WebFrontEnd/`](WebFrontEnd/README.md) | Web app |
 | [`message-broker/`](message-broker/readme) | RabbitMQ queues, users and permissions |
 | [`deploy/`](deploy/README.md) | Running everything together, monitoring |
+| `scripts/` | Setup of a machine, end-to-end check |
+| [`tests/experiments/`](tests/experiments/README.md) | Scripts, test data and results of the validation experiments |
+| `.github/workflows/` | Continuous integration: one workflow per service, and the whole platform |
+
+| Guide or contract | Where |
+|---|---|
+| Deployment | [`deploy/README.md`](deploy/README.md) |
+| Operations | [`deploy/OPERATIONS.md`](deploy/OPERATIONS.md) |
+| Update and rollback | [`deploy/UPDATE_ROLLBACK.md`](deploy/UPDATE_ROLLBACK.md) |
+| REST APIs (OpenAPI) | [auth and company](auth-service/docs/openapi.json), [best practices](best-practices/docs/openapi.json), [campaign manager](CampaignManager/docs/openapi.yaml), [file service](file-service/docs/openapi.yaml) |
+| Access token | [`auth-service/JWT_CONTRACT.md`](auth-service/JWT_CONTRACT.md) |
+| Messages (JSON Schema) | [analysis](Campaign_Analysis_Worker/contracts/), [texts and packages](campaign-generation-worker/contracts/README.md), [images](MediaGeneration/docs/INTEGRATION_CONTRACT.md), [queues](message-broker/readme) |
 
 **The AI is simulated by default**, so the platform runs offline, for free, with repeatable
 results: the analysis comes from `deploy/llm-api/`, texts from templates and images from a local

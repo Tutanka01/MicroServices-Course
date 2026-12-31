@@ -43,6 +43,7 @@ from app.models import (
     RegisterResponse,
 )
 from app.passwords import hash_password, verify_password
+from app.responses import errors, without_422
 from app.tokens import (
     ALGORITHM,
     KEY_ID,
@@ -78,6 +79,7 @@ app = FastAPI(
 )
 register_error_handlers(app)
 add_observability(app)
+without_422(app)
 
 
 @app.get("/health/live", tags=["operations"])
@@ -86,7 +88,7 @@ def health_live() -> dict:
     return {"status": "UP"}
 
 
-@app.get("/health/ready", tags=["operations"])
+@app.get("/health/ready", tags=["operations"], responses={503: {"description": "The database or the signing key is not available."}})
 def health_ready(request: Request) -> JSONResponse:
     """Readiness check: 200 only when the service can really work (database + signing key), else 503."""
     settings = load_settings()
@@ -101,13 +103,18 @@ def health_ready(request: Request) -> JSONResponse:
     )
 
 
-@app.get("/metrics", tags=["operations"], dependencies=[Depends(internal_only)])
+@app.get("/metrics", include_in_schema=False, dependencies=[Depends(internal_only)])
 def metrics() -> Response:
     """Prometheus metrics (requests, times, logins...). Read by Prometheus on the backend network."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@app.post("/api/v1/auth/register", status_code=201, tags=["auth"])
+@app.post(
+    "/api/v1/auth/register",
+    status_code=201,
+    tags=["auth"],
+    responses=errors(VALIDATION_ERROR=400, CONFLICT=409),
+)
 def register(request: RegisterRequest) -> RegisterResponse:
     """Create a new company and its first marketing user (FR1)."""
     settings = load_settings()
@@ -129,7 +136,11 @@ def register(request: RegisterRequest) -> RegisterResponse:
     )
 
 
-@app.post("/api/v1/auth/login", tags=["auth"])
+@app.post(
+    "/api/v1/auth/login",
+    tags=["auth"],
+    responses=errors(VALIDATION_ERROR=400, INVALID_CREDENTIALS=401),
+)
 def login(body: LoginRequest, request: Request) -> LoginResponse:
     """Check email and password, and return a signed access token (FR1)."""
     settings = load_settings()
@@ -148,7 +159,12 @@ def login(body: LoginRequest, request: Request) -> LoginResponse:
     return LoginResponse(accessToken=token, expiresIn=int(TOKEN_LIFETIME.total_seconds()))
 
 
-@app.get("/internal/v1/auth/public-key", tags=["internal"], dependencies=[Depends(internal_only)])
+@app.get(
+    "/internal/v1/auth/public-key",
+    tags=["internal"],
+    dependencies=[Depends(internal_only)],
+    responses=errors(RESOURCE_NOT_FOUND=404),
+)
 def get_public_key(request: Request) -> PublicKeyResponse:
     """getPublicKey() of IAuth: the key that checks the tokens (it is not secret)."""
     return PublicKeyResponse(kid=KEY_ID, algorithm=ALGORITHM, publicKeyPem=request.app.state.public_key)
@@ -172,7 +188,11 @@ def to_profile_response(row: dict) -> BrandProfileResponse:
     )
 
 
-@app.get("/api/v1/company/profile", tags=["company"])
+@app.get(
+    "/api/v1/company/profile",
+    tags=["company"],
+    responses=errors(INVALID_TOKEN=401, INSUFFICIENT_ROLE=403, RESOURCE_NOT_FOUND=404),
+)
 def get_company_profile(
     user: Annotated[CurrentUser, Depends(require_roles(MARKETING_USER))],
 ) -> BrandProfileResponse:
@@ -184,7 +204,17 @@ def get_company_profile(
     return to_profile_response(row)
 
 
-@app.put("/api/v1/company/profile", tags=["company"])
+@app.put(
+    "/api/v1/company/profile",
+    tags=["company"],
+    responses=errors(
+        VALIDATION_ERROR=400,
+        INVALID_TOKEN=401,
+        INSUFFICIENT_ROLE=403,
+        RESOURCE_NOT_FOUND=404,
+        SERVICE_UNAVAILABLE=503,
+    ),
+)
 def update_company_profile(
     body: BrandProfileUpdate,
     user: Annotated[CurrentUser, Depends(require_roles(MARKETING_USER))],
@@ -218,6 +248,7 @@ BRAND_VERSION_PATTERN = r"^brand_v[1-9][0-9]*$"
     "/internal/v1/companies/{companyId}/profile",
     tags=["internal"],
     dependencies=[Depends(internal_only)],
+    responses=errors(VALIDATION_ERROR=400, RESOURCE_NOT_FOUND=404),
 )
 def get_company_profile_internal(
     companyId: Annotated[str, Path(pattern=COMPANY_ID_PATTERN)],

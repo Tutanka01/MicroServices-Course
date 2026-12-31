@@ -1,0 +1,260 @@
+{
+  "runs": [
+    {
+      "status": "SUCCEEDED",
+      "uploadS": 0.08,
+      "analysisS": 0.62,
+      "acceptedMs": 38,
+      "firstTextS": 2.11,
+      "jobS": 7.12,
+      "delivered": 12,
+      "missing": 0,
+      "zipMatchesManifest": true,
+      "guidelineBefore": "v5",
+      "guidelinePublishedDuringRun": "v6",
+      "guidelineInPackage": "v5",
+      "taskDoneAtS": {
+        "LINKEDIN/IMAGE": 0.31,
+        "INSTAGRAM/IMAGE": 0.31,
+        "TIKTOK/IMAGE": 0.31,
+        "WEB/IMAGE": 0.31,
+        "LINKEDIN/ARTICLE": 2.11,
+        "LINKEDIN/POST": 2.63,
+        "INSTAGRAM/CAPTION": 2.89,
+        "INSTAGRAM/HASHTAGS": 4.7,
+        "TIKTOK/VIDEO_SCRIPT": 4.7,
+        "TIKTOK/CAPTION": 4.96,
+        "WEB/BLOG_ARTICLE": 6.24,
+        "WEB/META_DESCRIPTION": 6.75,
+        "ALL/PACKAGING": 7.27
+      },
+      "taskSpansS": {
+        "INSTAGRAM/IMAGE": [
+          0.07,
+          0.18
+        ],
+        "WEB/IMAGE": [
+          0.18,
+          0.28
+        ],
+        "LINKEDIN/IMAGE": [
+          0.06,
+          0.17
+        ],
+        "TIKTOK/IMAGE": [
+          0.17,
+          0.28
+        ],
+        "LINKEDIN/ARTICLE": [
+          0.06,
+          1.94
+        ],
+        "INSTAGRAM/HASHTAGS": [
+          1.95,
+          4.68
+        ],
+        "INSTAGRAM/CAPTION": [
+          0.07,
+          2.68
+        ],
+        "TIKTOK/CAPTION": [
+          2.69,
+          4.86
+        ],
+        "LINKEDIN/POST": [
+          0.05,
+          2.51
+        ],
+        "TIKTOK/VIDEO_SCRIPT": [
+          2.51,
+          4.64
+        ],
+        "WEB/META_DESCRIPTION": [
+          4.68,
+          6.72
+        ],
+        "WEB/BLOG_ARTICLE": [
+          4.64,
+          6.19
+        ],
+        "ALL/PACKAGING": [
+          7.12,
+          7.14
+        ]
+      }
+    },
+    {
+      "status": "SUCCEEDED",
+      "uploadS": 0.06,
+      "analysisS": 0.59,
+      "acceptedMs": 25,
+      "firstTextS": 1.62,
+      "jobS": 6.79,
+      "delivered": 12,
+      "missing": 0,
+      "zipMatchesManifest": true,
+      "guidelineBefore": "v6",
+      "guidelinePublishedDuringRun": "v7",
+      "guidelineInPackage": "v6",
+      "taskDoneAtS": {
+        "LINKEDIN/IMAGE": 0.3,
+        "INSTAGRAM/IMAGE": 0.3,
+        "TIKTOK/IMAGE": 0.3,
+        "WEB/IMAGE": 0.3,
+        "LINKEDIN/ARTICLE": 1.62,
+        "LINKEDIN/POST": 2.14,
+        "INSTAGRAM/CAPTION": 2.14,
+        "INSTAGRAM/HASHTAGS": 2.66,
+        "TIKTOK/VIDEO_SCRIPT": 4.01,
+        "WEB/BLOG_ARTICLE": 4.01,
+        "TIKTOK/CAPTION": 4.8,
+        "WEB/META_DESCRIPTION": 6.89,
+        "ALL/PACKAGING": 6.89
+      },
+      "taskSpansS": {
+        "LINKEDIN/IMAGE": [
+          0.05,
+          0.15
+        ],
+        "TIKTOK/IMAGE": [
+          0.16,
+          0.26
+        ],
+        "INSTAGRAM/IMAGE": [
+          0.06,
+          0.17
+        ],
+        "WEB/IMAGE": [
+          0.17,
+          0.27
+        ],
+        "LINKEDIN/ARTICLE": [
+          0.04,
+          1.39
+        ],
+        "INSTAGRAM/HASHTAGS": [
+          1.39,
+          2.46
+        ],
+        "WEB/BLOG_ARTICLE": [
+          2.47,
+          3.99
+        ],
+        "LINKEDIN/POST": [
+          0.04,
+          2.11
+        ],
+        "TIKTOK/CAPTION": [
+          2.12,
+          4.57
+        ],
+        "ALL/PACKAGING": [
+          6.78,
+          6.81
+        ],
+        "INSTAGRAM/CAPTION": [
+          0.06,
+          2.0
+        ],
+        "TIKTOK/VIDEO_SCRIPT": [
+          2.01,
+          3.89
+        ],
+        "WEB/META_DESCRIPTION": [
+          3.9,
+          6.7
+        ]
+      }
+    },
+    {
+      "status": "SUCCEEDED",
+      "uploadS": 0.05,
+      "analysisS": 0.58,
+      "acceptedMs": 20,
+      "firstTextS": 1.58,
+      "jobS": 7.13,
+      "delivered": 12,
+      "missing": 0,
+      "zipMatchesManifest": true,
+      "guidelineBefore": "v7",
+      "guidelinePublishedDuringRun": "v8",
+      "guidelineInPackage": "v7",
+      "taskDoneAtS": {
+        "LINKEDIN/IMAGE": 0.29,
+        "INSTAGRAM/IMAGE": 0.29,
+        "TIKTOK/IMAGE": 0.29,
+        "WEB/IMAGE": 0.29,
+        "LINKEDIN/POST": 1.58,
+        "LINKEDIN/ARTICLE": 2.1,
+        "INSTAGRAM/CAPTION": 2.1,
+        "INSTAGRAM/HASHTAGS": 3.39,
+        "TIKTOK/VIDEO_SCRIPT": 4.18,
+        "TIKTOK/CAPTION": 4.95,
+        "WEB/BLOG_ARTICLE": 5.46,
+        "WEB/META_DESCRIPTION": 7.0,
+        "ALL/PACKAGING": 7.26
+      },
+      "taskSpansS": {
+        "LINKEDIN/IMAGE": [
+          0.04,
+          0.15
+        ],
+        "TIKTOK/IMAGE": [
+          0.15,
+          0.27
+        ],
+        "INSTAGRAM/IMAGE": [
+          0.06,
+          0.17
+        ],
+        "WEB/IMAGE": [
+          0.18,
+          0.28
+        ],
+        "LINKEDIN/ARTICLE": [
+          0.04,
+          1.94
+        ],
+        "TIKTOK/CAPTION": [
+          1.94,
+          4.81
+        ],
+        "ALL/PACKAGING": [
+          7.12,
+          7.14
+        ],
+        "LINKEDIN/POST": [
+          0.03,
+          1.44
+        ],
+        "INSTAGRAM/HASHTAGS": [
+          1.44,
+          3.26
+        ],
+        "WEB/BLOG_ARTICLE": [
+          3.26,
+          5.23
+        ],
+        "INSTAGRAM/CAPTION": [
+          0.05,
+          1.93
+        ],
+        "TIKTOK/VIDEO_SCRIPT": [
+          1.93,
+          3.91
+        ],
+        "WEB/META_DESCRIPTION": [
+          3.91,
+          6.88
+        ]
+      }
+    }
+  ],
+  "median": {
+    "uploadS": 0.06,
+    "analysisS": 0.59,
+    "acceptedMs": 25,
+    "firstTextS": 1.62,
+    "jobS": 7.12
+  }
+}

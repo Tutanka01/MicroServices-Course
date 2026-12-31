@@ -1,0 +1,866 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Best Practices Service",
+    "description": "Owns the publishing guidelines of each channel (IGuidelines interface).",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "operations"
+        ],
+        "summary": "Health Live",
+        "description": "Liveness check: answers while the process is running.",
+        "operationId": "health_live_health_live_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Live Health Live Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "operations"
+        ],
+        "summary": "Health Ready",
+        "description": "Readiness check: 200 only when the database can be read and written, else 503.",
+        "operationId": "health_ready_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "503": {
+            "description": "The database is not available."
+          }
+        }
+      }
+    },
+    "/api/v1/guidelines/{channel}": {
+      "get": {
+        "tags": [
+          "guidelines"
+        ],
+        "summary": "Read Guideline",
+        "description": "Return the active guidelines of a channel, or a pinned version (for users, with a JWT).",
+        "operationId": "read_guideline_api_v1_guidelines__channel__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^v[1-9][0-9]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pinned version, for example v2. Empty = active version.",
+              "title": "Version"
+            },
+            "description": "Pinned version, for example v2. Empty = active version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RESOURCE_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_ROLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/guidelines": {
+      "get": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "List Active Versions",
+        "description": "The active version of every channel. The campaign-manager pins them when a job starts (BR5).",
+        "operationId": "list_active_versions_internal_v1_guidelines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActiveVersion"
+                  },
+                  "type": "array",
+                  "title": "Response List Active Versions Internal V1 Guidelines Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RESOURCE_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/guidelines/{channel}": {
+      "get": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Read Guideline Internal",
+        "description": "Same answer as the public route, for the workers (no user JWT, backend network only).",
+        "operationId": "read_guideline_internal_internal_v1_guidelines__channel__get",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^v[1-9][0-9]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pinned version, for example v2. Empty = active version.",
+              "title": "Version"
+            },
+            "description": "Pinned version, for example v2. Empty = active version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RESOURCE_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guidelines/{channel}/versions": {
+      "get": {
+        "tags": [
+          "guidelines"
+        ],
+        "summary": "Read Version History",
+        "description": "All the versions of a channel, newest first.",
+        "operationId": "read_version_history_api_v1_guidelines__channel__versions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VersionSummary"
+                  },
+                  "title": "Response Read Version History Api V1 Guidelines  Channel  Versions Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_ROLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guidelines/{channel}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Publish Guideline",
+        "description": "Publish the next version of a channel and make it active (platform_admin only).",
+        "operationId": "publish_guideline_api_v1_admin_guidelines__channel__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuidelinePublish"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_ROLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guidelines/changes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Detected Changes",
+        "description": "Changes the poller found in the public sources, newest first (platform_admin only).",
+        "operationId": "read_detected_changes_api_v1_admin_guidelines_changes_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ChangeStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DetectedChange"
+                  },
+                  "title": "Response Read Detected Changes Api V1 Admin Guidelines Changes Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_ROLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActiveVersion": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "version"
+        ],
+        "title": "ActiveVersion",
+        "description": "The active guideline version of one channel (the campaign-manager pins it when a job starts)."
+      },
+      "AssetKind": {
+        "type": "string",
+        "enum": [
+          "POST",
+          "ARTICLE",
+          "CAPTION",
+          "HASHTAGS",
+          "VIDEO_SCRIPT",
+          "BLOG_ARTICLE",
+          "META_DESCRIPTION"
+        ],
+        "title": "AssetKind",
+        "description": "Text assets generated for the channels (same names as the generation-worker)."
+      },
+      "ChangeStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "REVIEWED"
+        ],
+        "title": "ChangeStatus",
+        "description": "PENDING = the admin has not published a new version of that channel since the change."
+      },
+      "Channel": {
+        "type": "string",
+        "enum": [
+          "LINKEDIN",
+          "INSTAGRAM",
+          "TIKTOK",
+          "WEB"
+        ],
+        "title": "Channel",
+        "description": "The only channels the platform supports."
+      },
+      "DetectedChange": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "sourceUrl": {
+            "type": "string",
+            "title": "Sourceurl"
+          },
+          "oldHash": {
+            "type": "string",
+            "title": "Oldhash"
+          },
+          "newHash": {
+            "type": "string",
+            "title": "Newhash"
+          },
+          "detectedAt": {
+            "type": "string",
+            "title": "Detectedat"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChangeStatus"
+          },
+          "reviewedInVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewedinversion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "channel",
+          "sourceUrl",
+          "oldHash",
+          "newHash",
+          "detectedAt",
+          "status"
+        ],
+        "title": "DetectedChange",
+        "description": "A change the poller found in a public source of a channel."
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "correlationId": {
+            "type": "string",
+            "title": "Correlationid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "correlationId"
+        ],
+        "title": "ErrorResponse"
+      },
+      "FormatSpec": {
+        "properties": {
+          "maxChars": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxchars"
+          },
+          "minWords": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minwords"
+          },
+          "maxWords": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxwords"
+          },
+          "minHashtags": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minhashtags"
+          },
+          "maxHashtags": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxhashtags"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FormatSpec",
+        "description": "Measurable limits of one asset, readable by a machine. A missing limit means \"no limit\"."
+      },
+      "GuidelinePublish": {
+        "properties": {
+          "rules": {
+            "items": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Rules"
+          },
+          "formatSpecifications": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FormatSpec"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/AssetKind"
+            },
+            "type": "object",
+            "title": "Formatspecifications"
+          },
+          "changeNote": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Changenote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rules",
+          "formatSpecifications",
+          "changeNote"
+        ],
+        "title": "GuidelinePublish",
+        "description": "Body of PUT /api/v1/admin/guidelines/{channel}: the full content of the next version."
+      },
+      "GuidelineResponse": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rules"
+          },
+          "formatSpecifications": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FormatSpec"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/AssetKind"
+            },
+            "type": "object",
+            "title": "Formatspecifications"
+          },
+          "changeNote": {
+            "type": "string",
+            "title": "Changenote"
+          },
+          "publishedAt": {
+            "type": "string",
+            "title": "Publishedat"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "version",
+          "rules",
+          "formatSpecifications",
+          "changeNote",
+          "publishedAt",
+          "active"
+        ],
+        "title": "GuidelineResponse",
+        "description": "One version of the guidelines of a channel, as the API returns it."
+      },
+      "VersionSummary": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "changeNote": {
+            "type": "string",
+            "title": "Changenote"
+          },
+          "publishedAt": {
+            "type": "string",
+            "title": "Publishedat"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "changeNote",
+          "publishedAt",
+          "active"
+        ],
+        "title": "VersionSummary",
+        "description": "One line of the version history of a channel."
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

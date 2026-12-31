@@ -5,6 +5,8 @@ gateway. It holds the shared infrastructure and the services without a compose s
 file-service, generation-worker and campaign-manager keep their own snippet in their
 `deploy/` folder, and the root `.env` adds them through `COMPOSE_FILE`.
 
+Once it runs: [operations guide](OPERATIONS.md), [update and rollback guide](UPDATE_ROLLBACK.md).
+
 ## First run
 
 ```sh

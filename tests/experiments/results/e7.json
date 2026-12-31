@@ -1,0 +1,10 @@
+{
+  "httpStatus": 301,
+  "httpLocation": "https://localhost/api/v1/campaigns",
+  "objects": 1776,
+  "encryptedObjects": 1776,
+  "example": null,
+  "prefixes": [
+    "companies"
+  ]
+}

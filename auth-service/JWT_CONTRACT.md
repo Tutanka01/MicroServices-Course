@@ -77,7 +77,7 @@ Platform admin:
 ## 5. Public key distribution (proposal)
 
 - Each service reads the public key from a PEM file whose path is in the environment variable `JWT_PUBLIC_KEY_PATH`.
-- No `getPublicKey` endpoint for now. If one is added, this document will be updated.
+- `GET /internal/v1/auth/public-key` returns the same key (`getPublicKey()` of `IAuth`), on the backend network only. The services use the file.
 - The private key exists **only** in the Auth service: never in Git, in code or in a Docker image. It is mounted as a read-only file.
 
 ## 6. Validation rules for every service (proposal)

@@ -15,6 +15,9 @@ Python 3.12, FastAPI, SQLite (`knowledge_db`, WAL mode, busy timeout 5 s). No Ra
 
 ## Endpoints
 
+Contract: [`docs/openapi.json`](docs/openapi.json). After a change of a route or a model, write it again with
+`python -m scripts.export_openapi` (a test fails until you do).
+
 | Route | Who calls it | What it does |
 |---|---|---|
 | `GET /api/v1/guidelines/{channel}?version=vN` | browser (marketing_user, platform_admin) | active guidelines, or the pinned version |

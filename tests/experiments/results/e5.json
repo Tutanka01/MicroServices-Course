@@ -1,0 +1,52 @@
+{
+  "runs": [
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 18.22,
+      "waitB_S": 1.02,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    },
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 19.19,
+      "waitB_S": 0.02,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    },
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 17.23,
+      "waitB_S": 0.01,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    }
+  ],
+  "saturation": {
+    "codes": [
+      202,
+      202,
+      202,
+      202,
+      202,
+      503,
+      503,
+      503
+    ],
+    "retryAfterS": "5",
+    "accepted": 5,
+    "analysedAfterwards": 5
+  }
+}
