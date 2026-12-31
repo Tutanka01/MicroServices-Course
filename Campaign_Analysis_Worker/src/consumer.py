@@ -28,7 +28,8 @@ import httpx
 import pybreaker
 import structlog
 
-from src.file_service_client import FileServiceClient, NonRetryableTaskError
+from src.errors import NonRetryableTaskError
+from src.file_service_client import FileServiceClient
 from src.llm_client import LLMClient
 from src.queue_config import (
     ANALYSIS_QUEUE,
@@ -70,7 +71,8 @@ class AnalysisConsumer:
         """Establish a robust AMQP connection and passively verify queue and exchanges."""
         logger.info("rabbitmq_connecting", queue=ANALYSIS_QUEUE)
         self._connection = await aio_pika.connect_robust(self.rabbitmq_url)
-        self._channel = await self._connection.channel()
+        # An unroutable retry or result must raise, or the task is acked and lost.
+        self._channel = await self._connection.channel(on_return_raises=True)
         await self._channel.set_qos(prefetch_count=self.prefetch_count)
 
         # Passive declares: broker topology is pre-provisioned via message-broker/definitions.json
@@ -225,7 +227,9 @@ class AnalysisConsumer:
         """Handle a single incoming task message from `campaign.analysis`."""
         try:
             payload: dict[str, Any] = json.loads(message.body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if not isinstance(payload, dict):
+                raise ValueError("message body is not a JSON object")
+        except (ValueError, RecursionError) as exc:
             logger.error("invalid_json_message", error=str(exc))
             await message.reject(requeue=False)
             return
@@ -412,7 +416,7 @@ class AnalysisConsumer:
         try:
             attempt = int(raw_attempt) if raw_attempt is not None else 1
             return max(1, attempt)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 1
 
     @staticmethod
@@ -422,5 +426,5 @@ class AnalysisConsumer:
         try:
             run = int(raw_run) if raw_run is not None else 1
             return max(1, run)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 1

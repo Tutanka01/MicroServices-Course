@@ -1,0 +1,291 @@
+{
+  "passed": 37,
+  "total": 37,
+  "checks": [
+    {
+      "group": "token",
+      "check": "no token on campaigns",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "no token on company profile",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "no token on guidelines",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "expired token on campaigns",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "expired token on company profile",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "expired token on guidelines",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "token signed with another key on campaigns",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "token signed with another key on company profile",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "token signed with another key on guidelines",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "unsigned token (alg none) on campaigns",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "unsigned token (alg none) on company profile",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "unsigned token (alg none) on guidelines",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "company changed in the token on campaigns",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "company changed in the token on company profile",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "token",
+      "check": "company changed in the token on guidelines",
+      "expected": 401,
+      "got": 401,
+      "code": "INVALID_TOKEN",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: read the campaign of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: read the analysis of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: list the jobs of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: read the job of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: get the package of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: retry the job of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: download a file of company A",
+      "expected": 404,
+      "got": 404,
+      "code": "RESOURCE_NOT_FOUND",
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: launch a generation of company A",
+      "expected": 404,
+      "got": 404,
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: upload a brief to company A",
+      "expected": 404,
+      "got": 404,
+      "pass": true
+    },
+    {
+      "group": "tenant",
+      "check": "company B: its list holds nothing of company A",
+      "expected": 200,
+      "got": 200,
+      "pass": true
+    },
+    {
+      "group": "role",
+      "check": "administrator reads campaigns",
+      "expected": 403,
+      "got": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "pass": true
+    },
+    {
+      "group": "role",
+      "check": "administrator reads a campaign of company A",
+      "expected": 403,
+      "got": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "pass": true
+    },
+    {
+      "group": "role",
+      "check": "administrator reads a brand profile",
+      "expected": 403,
+      "got": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "pass": true
+    },
+    {
+      "group": "role",
+      "check": "marketing user publishes a guideline",
+      "expected": 403,
+      "got": 403,
+      "code": "INSUFFICIENT_ROLE",
+      "pass": true
+    },
+    {
+      "group": "exposure",
+      "check": "/internal/v1/guidelines is not reachable from outside",
+      "expected": "web app or 404",
+      "got": 200,
+      "pass": true
+    },
+    {
+      "group": "exposure",
+      "check": "/metrics is not reachable from outside",
+      "expected": "web app or 404",
+      "got": 200,
+      "pass": true
+    },
+    {
+      "group": "exposure",
+      "check": "/health/ready is not reachable from outside",
+      "expected": "web app or 404",
+      "got": 200,
+      "pass": true
+    },
+    {
+      "group": "file",
+      "check": "brief is an .exe file",
+      "expected": 415,
+      "got": 415,
+      "pass": true
+    },
+    {
+      "group": "file",
+      "check": "brief is a PNG image",
+      "expected": 415,
+      "got": 415,
+      "pass": true
+    },
+    {
+      "group": "file",
+      "check": "brief is a text file renamed .pdf",
+      "expected": 415,
+      "got": 415,
+      "pass": true
+    },
+    {
+      "group": "file",
+      "check": "brief is an empty file",
+      "expected": 400,
+      "got": 400,
+      "pass": true
+    },
+    {
+      "group": "file",
+      "check": "brief is a 25 MB file",
+      "expected": 413,
+      "got": 413,
+      "pass": true
+    }
+  ]
+}

@@ -8,3 +8,5 @@ deploy/rabbitmq/definitions.local.json
 __pycache__/
 # Local Claude Code sessions and worktrees
 .claude/
+# Course slides and report: submitted separately, never committed
+/presentation/

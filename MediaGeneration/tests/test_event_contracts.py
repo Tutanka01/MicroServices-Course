@@ -66,6 +66,13 @@ class EventContractTests(unittest.TestCase):
     def setUp(self):
         self.task = validate_media_task(sample_task())
 
+    def test_published_examples_match_contracts(self):
+        examples = json.loads((CONTRACTS_DIR / "examples.json").read_text(encoding="utf-8"))
+        load_validator("media-task.schema.json").validate(examples["mediaTask"])
+        validate_media_task(examples["mediaTask"])
+        for name, state in (("taskStarted", "started"), ("taskSucceeded", "succeeded"), ("taskFailed", "failed")):
+            load_validator(f"campaign.task.{state}.schema.json").validate(examples[name])
+
     def test_started_event_matches_contract(self):
         event = build_started_event(self.task)
 

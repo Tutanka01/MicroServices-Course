@@ -68,12 +68,16 @@ class Settings(BaseSettings):
     maintenance_interval_s: int = Field(default=3600, ge=1)
     processed_message_ttl_days: int = Field(default=7, ge=1)
 
-    # Watchdog, per attempt (agreed with the workers; Table 12 said 300 s from the first send).
+    # Watchdog, per attempt, counted from the moment a worker starts it (agreed with the workers;
+    # Table 12 said 300 s from the first send).
     # Text covers the generation worker's retries and breaker postponements (780 s worst case).
     # Demo: TEXT_TASK_TIMEOUT_S=40, only with message-broker/definitions.demo.json (TTL / 60).
     watchdog_interval_s: int = Field(default=60, ge=1)
-    text_task_timeout_s: int = Field(default=960, ge=1)  # also packaging and brief analysis
+    text_task_timeout_s: int = Field(default=960, ge=1)  # also packaging
     image_task_timeout_s: int = Field(default=600, ge=1)  # pending with the media worker
+    # Longest wait in a queue before a task or an analysis counts as lost. Keep it above the
+    # longest queue you expect (400 texts of 60 s with 3 workers: 2 h 15).
+    queue_timeout_s: int = Field(default=10800, ge=1)
 
     @field_validator("log_level", mode="before")
     @classmethod

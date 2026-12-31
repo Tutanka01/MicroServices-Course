@@ -1,0 +1,62 @@
+{
+  "runs": [
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 18.25,
+      "waitB_S": 1.02,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    },
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 18.19,
+      "waitB_S": 0.01,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    },
+    {
+      "running": 5,
+      "queued": 3,
+      "allFinal": true,
+      "waitA_S": 17.25,
+      "waitB_S": 1.03,
+      "uploadsAccepted": 60,
+      "uploads429": 10,
+      "firstRefused": 61,
+      "retryAfterS": "3596"
+    }
+  ],
+  "saturation": {
+    "codes": [
+      202,
+      202,
+      202,
+      202,
+      202,
+      503,
+      503,
+      503
+    ],
+    "retryAfterS": "5",
+    "accepted": 5,
+    "analysedAfterwards": 5
+  },
+  "invalid": {
+    "analysisStatus": "FAILED",
+    "error": "No readable text in this file. A scanned or image-only document cannot be analysed.",
+    "taskStarts": 1,
+    "retries": 0,
+    "deadLettered": 1,
+    "otherBriefs": 5,
+    "otherBriefsAnalysed": 5,
+    "otherJob": "SUCCEEDED"
+  }
+}

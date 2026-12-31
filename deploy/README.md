@@ -5,19 +5,59 @@ gateway. It holds the shared infrastructure and the services without a compose s
 file-service, generation-worker and campaign-manager keep their own snippet in their
 `deploy/` folder, and the root `.env` adds them through `COMPOSE_FILE`.
 
+Once it runs: [operations guide](OPERATIONS.md), [update and rollback guide](UPDATE_ROLLBACK.md).
+
 ## First run
 
+**You need** Docker with Compose v2, `git`, `openssl` and `jq` (`curl`, `unzip` and `python3` too for
+the check of step 4), about 8 GB of memory for Docker, internet for the first build, and the free
+ports 443, 8080 and 15672 (3001 for Grafana). To change a port, edit `.env`
+after step 2 and run step 2 again.
+
 ```sh
-sh scripts/dev-setup.sh        # .env, broker passwords, JWT and TLS keys, env files (keeps existing ones)
+# 1. Get the submitted version (its tag is on the first page of the architecture document)
+git clone https://github.com/Tutanka01/MicroServices-Course.git
+cd MicroServices-Course
+git checkout v1.0-final
+
+# 2. Configure: .env, broker passwords, JWT and TLS keys, env files (keeps existing ones)
+sh scripts/dev-setup.sh
+
+# 3. Build and start
 docker compose up -d --build
 docker compose ps              # every service healthy after ~30 s
+
+# 4. Check: one full campaign, from registration to the ZIP
+sh scripts/e2e.sh
+
+# 5. Create the test accounts (it asks you to choose two passwords)
+docker compose exec auth-company python -m scripts.seed_demo
 ```
 
-On Windows, run `scripts\dev-setup.cmd` instead of the first line: same files, PowerShell only
+On Windows, run `scripts\dev-setup.cmd` in step 2: same files, PowerShell only
 (no `openssl`, no `jq`). See "Windows" in the [root README](../README.md#windows).
 
-Then open <https://localhost> (frontend and public API). RabbitMQ management:
-<http://localhost:15672>.
+Then open <https://localhost> (frontend and public API) and accept the self-signed certificate.
+RabbitMQ management: <http://localhost:15672>.
+
+### Test accounts
+
+| Account | Role |
+|---|---|
+| `alex@northwind.test` | marketing user of Northwind Coffee |
+| `alex@bluepeak.test` | marketing user of Bluepeak Outdoor |
+| `alex@lumen.test` | marketing user of Lumen Studio |
+| `admin@brightfield.test` | platform administrator: channel guidelines only, no company data |
+
+Each company also has `blair`, `casey`, `drew` and `emery`. The two passwords, one for the users and
+one for the administrator, must differ and have at least 12 characters. They are not in the
+repository. Running step 5 again changes nothing, not even the passwords.
+
+### Demonstration
+
+1. Log in as `alex@northwind.test`, create a campaign and upload a brief (PDF, DOCX, PPTX, TXT or MD).
+2. Start the generation, watch the assets arrive, then download the ZIP.
+3. Copy the address of the campaign, log in as `alex@bluepeak.test` and open it: not found.
 
 ## HTTPS
 
@@ -40,8 +80,9 @@ metrics and `X-Correlation-ID` (see [api-gateway/README.md](../api-gateway/READM
   missing from an older `.env`. Then `docker compose up -d --build`.
 - Metrics (`:8082/metrics`) stay on the `backend` network, for Prometheus only.
 
-Check the whole flow with `sh scripts/e2e.sh`: it registers a new account and runs one campaign,
-from the brief to the ZIP download, through the gateway only. CI runs it on every push and pull
+Check the whole flow with `sh scripts/e2e.sh`: it registers a new account, uploads a
+brief in each format (and a scanned PDF, which must be refused), and runs one campaign with
+images up to the ZIP download, through the gateway only. CI runs it on every push and pull
 request to `main` (`.github/workflows/e2e.yml`).
 
 Stop with `docker compose down` (keeps the data), or `docker compose down -v` to delete the
@@ -61,12 +102,24 @@ volumes (databases, MinIO, broker state).
 | analysis-worker | 1 | none | this file |
 | llm-api (stand-in) | 1 | none | `deploy/llm-api/` |
 | mock-sources | 1 | none | `best-practices/mock_sources/` |
-| media-worker | off (`--profile media`) | none | this file |
+| media-worker | 1 | none | this file |
 | web-frontend | 1 | everything else (`/`) | this file |
 | autoheal | 1 | none | this file |
+| prometheus, grafana | off (`--profile monitoring`) | Grafana on 127.0.0.1:3001 | `deploy/monitoring/` |
 
 `/internal/*`, `/health/*` and `/metrics` are never routed: they are reachable on the
 `backend` network only. MinIO is on the `data` network, which has no access to the outside.
+
+## Monitoring
+
+```sh
+docker compose --profile monitoring up -d
+```
+
+Then open <http://localhost:3001> (`BRIGHTFIELD_GRAFANA_PORT` in `.env`): one dashboard with the
+health of the services, traffic and latency at the gateway, jobs, tasks and queues. It is
+read-only and needs no login, and is reachable from this machine only. Prometheus itself is not
+published. The analysis and media workers expose no metrics: follow them through their queues.
 
 ## Broker passwords
 

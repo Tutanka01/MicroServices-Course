@@ -72,7 +72,7 @@ export default function CampaignDetails() {
   }, { active: isJobActive(job), interval: 2500 });
 
   // --- generation -------------------------------------------------------------------------
-  const [includeMedia, setIncludeMedia] = useState(() => readPreferences().includeMedia);
+  const [includeMedia, setIncludeMedia] = useState(() => location.state?.includeMedia ?? readPreferences().includeMedia);
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState(null);
   // Kept after a failure without an answer, so clicking again replays instead of starting
@@ -127,6 +127,7 @@ export default function CampaignDetails() {
       setAnalysis({ campaignId, briefId: sent.briefId, filename: sent.filename, status: sent.analysisStatus || "PENDING", summary: null, error: null, uploadedAt: new Date().toISOString(), analysedAt: null });
       setShowBriefForm(false);
       setBrief(emptyBrief());
+      setSearchParams(searchParams, { replace: true }); // drops location.state, or a reload shows the old upload error again
       refreshCampaign().catch(() => {});
     } catch (error) {
       setBriefError(error);
@@ -288,7 +289,7 @@ export default function CampaignDetails() {
                 <p className="file-line"><FileText size={13} /><b>{analysis.filename}</b></p>
                 <p className="hint">Uploaded {formatDate(analysis.uploadedAt, { time: true })}</p>
                 <Status label={analysisStatus(analysis.status).label} tone={analysisStatus(analysis.status).tone} pulse={analysing} />
-                {analysis.status === "FAILED" && <p className="asset-error"><AlertCircle size={12} /> {analysis.error || "The analysis failed."} Upload the brief again.</p>}
+                {analysis.status === "FAILED" && <p className="asset-error"><AlertCircle size={12} /> {analysis.error || "The analysis failed."}{!/upload (it|the brief) again/i.test(analysis.error || "") && " Upload the brief again."}</p>}
                 {analysis.summary && <AnalysisSummary summary={analysis.summary} />}
               </>
             ) : <p className="hint">No brief yet. Upload one to start.</p>}

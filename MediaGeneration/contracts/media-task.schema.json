@@ -1,8 +1,8 @@
 
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://brightful.local/schemas/media-task.schema.json",
-  "title": "Brightful media task",
+  "$id": "https://brightfield.local/schemas/media-task.schema.json",
+  "title": "Brightfield media task",
   "type": "object",
   "additionalProperties": false,
   "required": [

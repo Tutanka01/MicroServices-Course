@@ -1,16 +1,22 @@
 """Watchdog: fail the work that never answered (Table 12, agreed per attempt).
 
-A DISPATCHED task times out when nothing happened since it was published or since the
+A DISPATCHED task that a worker started times out when nothing happened since the
 campaign.task.started of its current attempt (last_update_at), so a worker that retries
 within its budget is never cut off:
 - TEXT_GENERATION and PACKAGING: TEXT_TASK_TIMEOUT_S (960 s, 40 s in the demo);
 - MEDIA_GENERATION: IMAGE_TASK_TIMEOUT_S (600 s, pending with the media worker).
+A task that no worker started yet (last_update_at is still dispatched_at) is waiting in the
+queue, which is normal under load: it only times out after QUEUE_TIMEOUT_S (3 h), in case its
+message was lost.
+shortcut: a retry that waits in the queue again counts in the timeout of the attempt before it,
+have the workers announce their retries if long queues and provider failures come together.
+
 A timed-out task becomes FAILED (TASK_TIMEOUT) and its job moves on: it is packaged with the
 asset marked failed, and the user can retry it. A result that arrives later is ignored and its
 files deleted (task_service).
 
-A brief still ANALYSING after TEXT_TASK_TIMEOUT_S becomes FAILED too, so the user can upload it
-again instead of waiting forever.
+A brief still ANALYSING after QUEUE_TIMEOUT_S becomes FAILED too, so the user is not left waiting
+forever. The start of an analysis is not recorded, so its time in the queue cannot be told apart.
 
 Every change is a conditional UPDATE on the state that was read, so a result that lands at the
 same moment wins, and running the watchdog in both replicas is harmless.
@@ -20,7 +26,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -46,13 +52,23 @@ def task_timeouts(settings: Settings) -> dict[str, int]:
 async def expire(session: AsyncSession, settings: Settings, now: datetime | None = None) -> dict:
     """Fail every timed-out task and analysis in one transaction; return what was failed."""
     now = now or utcnow()
+    queue_limit = now - timedelta(seconds=settings.queue_timeout_s)
     tasks: list[str] = []
     for task_type, timeout_s in task_timeouts(settings).items():
         rows = await session.execute(
             select(Task.id, Task.job_id, Task.last_update_at).where(
                 Task.task_type == task_type,
                 Task.status == TaskStatus.DISPATCHED.value,
-                Task.last_update_at <= now - timedelta(seconds=timeout_s),
+                or_(
+                    and_(
+                        Task.last_update_at.is_distinct_from(Task.dispatched_at),  # started
+                        Task.last_update_at <= now - timedelta(seconds=timeout_s),
+                    ),
+                    and_(
+                        Task.last_update_at == Task.dispatched_at,  # still in the queue
+                        Task.last_update_at <= queue_limit,
+                    ),
+                ),
             )
         )
         for task_id, job_id, seen in rows.all():
@@ -74,7 +90,7 @@ async def expire(session: AsyncSession, settings: Settings, now: datetime | None
     briefs = await session.scalars(
         select(Brief).where(
             Brief.analysis_status == AnalysisStatus.ANALYSING.value,
-            Brief.uploaded_at <= now - timedelta(seconds=settings.text_task_timeout_s),
+            Brief.uploaded_at <= queue_limit,
         )
     )
     analyses: list[str] = []

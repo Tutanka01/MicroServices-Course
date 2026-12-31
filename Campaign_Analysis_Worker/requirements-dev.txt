@@ -1,0 +1,4 @@
+# Libraries only needed for development and tests (not in the Docker image)
+-r requirements.txt
+pytest>=9.2,<10
+jsonschema>=4.26,<5

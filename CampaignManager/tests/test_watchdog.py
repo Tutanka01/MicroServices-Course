@@ -13,7 +13,7 @@ from app.services import analysis_service
 from tests.utils.messages import run_with_db
 
 NOW = utcnow()
-SETTINGS = Settings(text_task_timeout_s=960, image_task_timeout_s=600)
+SETTINGS = Settings(text_task_timeout_s=960, image_task_timeout_s=600, queue_timeout_s=3600)
 
 
 def _ago(seconds: int):
@@ -21,10 +21,11 @@ def _ago(seconds: int):
 
 
 def _task(task_id: str, task_type: str = "TEXT_GENERATION", status: str = "DISPATCHED",
-          idle_s: int = 0) -> Task:  # fmt: skip
+          idle_s: int = 0, dispatched_s: int | None = None) -> Task:  # fmt: skip
     return Task(id=task_id, job_id="job_1", company_id="org_1", task_type=task_type,
                 channel="WEB", asset_kind="POST", status=status, attempt=1, run=1,
-                last_update_at=_ago(idle_s))  # fmt: skip
+                last_update_at=_ago(idle_s),
+                dispatched_at=None if dispatched_s is None else _ago(dispatched_s))  # fmt: skip
 
 
 def _brief(brief_id: str, status: str = "ANALYSING", age_s: int = 0) -> Brief:
@@ -86,6 +87,19 @@ def test_each_task_type_has_its_own_timeout() -> None:
     assert tasks["t_text"].status == "DISPATCHED"
 
 
+def test_the_time_in_the_queue_is_not_part_of_the_attempt() -> None:
+    expired, tasks, _, _, _ = _expire(
+        _task("t_waiting", idle_s=3000, dispatched_s=3000),  # no worker started it yet
+        _task("t_running", idle_s=100, dispatched_s=5000),  # long wait, then started
+        _task("t_stuck", idle_s=1000, dispatched_s=1500),  # started, then silent
+        _task("t_lost", idle_s=3601, dispatched_s=3601),  # its message never came
+        _task("t_lost_img", "MEDIA_GENERATION", idle_s=3601, dispatched_s=3601),
+    )
+
+    assert sorted(expired["tasks"]) == ["t_lost", "t_lost_img", "t_stuck"]
+    assert tasks["t_waiting"].status == tasks["t_running"].status == "DISPATCHED"
+
+
 def test_only_dispatched_tasks_can_time_out() -> None:
     expired, tasks, _, _, _ = _expire(
         _task("t_pending", status="PENDING", idle_s=5000),
@@ -112,7 +126,7 @@ def test_a_job_whose_assets_all_time_out_fails() -> None:
 
 def test_a_stuck_analysis_fails_and_the_campaign_can_get_a_new_brief() -> None:
     expired, _, _, briefs, campaign = _expire(
-        _brief("brf_old", age_s=2000), campaign_status="BRIEF_UPLOADED"
+        _brief("brf_old", age_s=3601), campaign_status="BRIEF_UPLOADED"
     )
 
     assert expired["analyses"] == ["brf_old"]
@@ -123,7 +137,7 @@ def test_a_stuck_analysis_fails_and_the_campaign_can_get_a_new_brief() -> None:
 
 def test_recent_or_finished_analyses_are_left_alone() -> None:
     expired, _, _, briefs, _ = _expire(
-        _brief("brf_new", age_s=100), _brief("brf_done", "ANALYSED", age_s=5000)
+        _brief("brf_new", age_s=3000), _brief("brf_done", "ANALYSED", age_s=5000)
     )
 
     assert expired["analyses"] == []
